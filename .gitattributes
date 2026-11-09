@@ -1,0 +1,19 @@
+* text=auto
+*.c text eol=lf
+*.h text eol=lf
+*.gn text eol=lf
+*.gni text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.sql text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.doc binary
+*.docx binary
+*.bin binary
