@@ -6,6 +6,7 @@
   "workspaces": ["contract", "backend", "frontend"],
   "engines": {"node": "24.22.3", "npm": ">=11.6.1"},
   "scripts": {
-    "verify": "node tools/verify-repo.mjs && npm test --workspace=@sproutsync/contract && npm test --workspace=@sproutsync/backend"
+    "verify": "node tools/verify-repo.mjs && npm test --workspace=@sproutsync/contract && npm test --workspace=@sproutsync/backend && npm run test:inputs",
+    "test:inputs": "node --test tools/test/sim-inputs.test.mjs"
   }
 }

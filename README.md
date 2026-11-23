@@ -5,6 +5,8 @@ SproutSync 是面向宿舍、办公室和实验室桌面绿植的 AI 智能养�
 ## 当前状态
 
 - 工程阶段：M0 初始化进行中。
+- M1-B1：B 节点已通过手机热点连接 Mosquitto，并发布 `feedbackLux` 真实遥测；新版 B 已加入 A/C 消息接收队列、cJSON 校验和只观察状态，A/C 多板联动仍待实机验证。
+- 服务端：B 的 REAL 遥测已实际通过 Mosquitto、contract、SQLite 和 HTTP 查询验证；新的 Node 进程重开数据库后仍可查询。最新 B 订阅修复和三板联动仍待实机验证。
 - 正式源码仓库：GitHub AkitoRin/SproutSync。
 - 组织方式：单仓库 Monorepo；官方 BearPi SDK 作为固定 commit 的外部上游，项目维护 firmware overlay。
 - Windows 正式开发工作区位于已停用同步的用户桌面 `SproutSync/`；P 盘误建的初始副本仅临时保留待审核，不作为开发或 Git 操作位置。当前 M0、实机联动及全部 P0 均未宣称完成。
