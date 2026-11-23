@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "kind": "telemetry",
+  "senderId": "A",
+  "bootId": "boot-a-0007",
+  "seq": 104,
+  "uptimeMs": 37600,
+  "source": "REAL",
+  "quality": {
+    "lux": "ok",
+    "soil": "calibrating",
+    "air": "not_installed"
+  },
+  "data": {
+    "lux": 182.5,
+    "soilRaw": 2150,
+    "soilMoisturePct": null,
+    "temperatureC": null,
+    "humidityPct": null
+  }
+}

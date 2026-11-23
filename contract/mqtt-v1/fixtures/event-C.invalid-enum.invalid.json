@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "event",
+  "senderId": "C",
+  "bootId": "boot-c-0012",
+  "seq": 61,
+  "uptimeMs": 115000,
+  "source": "REAL",
+  "quality": { "imu": "ok" },
+  "data": { "eventCode": "COVER_OPENED", "coverState": "AJAR" }
+}

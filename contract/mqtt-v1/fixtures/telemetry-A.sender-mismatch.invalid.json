@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "telemetry",
+  "senderId": "C",
+  "bootId": "boot-a-0007",
+  "seq": 15,
+  "uptimeMs": 10000,
+  "source": "REAL",
+  "quality": { "lux": "ok" },
+  "data": { "lux": 35 }
+}

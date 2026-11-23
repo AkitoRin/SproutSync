@@ -1,0 +1,684 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sproutsync.local/schema/mqtt-v1/message.schema.json",
+  "title": "SproutSync MQTT v1 message envelope",
+  "description": "Wire-level shape for the v0.6 communication contract. Topic and sender identity are checked by validate.mjs.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/telemetry"
+    },
+    {
+      "$ref": "#/$defs/state"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/command"
+    },
+    {
+      "$ref": "#/$defs/ack"
+    }
+  ],
+  "$defs": {
+    "safeUnsignedInteger": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "positiveSafeInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "nonBlankString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "quality": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "enum": [
+          "ok",
+          "stale",
+          "invalid",
+          "not_installed",
+          "calibrating"
+        ]
+      },
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "kind",
+        "senderId",
+        "data"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "telemetry",
+            "state",
+            "event",
+            "command",
+            "ack"
+          ]
+        },
+        "senderId": {
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "SERVER"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "deviceEnvelope": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "bootId",
+            "seq",
+            "uptimeMs",
+            "source"
+          ],
+          "properties": {
+            "bootId": {
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "seq": {
+              "$ref": "#/$defs/safeUnsignedInteger"
+            },
+            "uptimeMs": {
+              "$ref": "#/$defs/safeUnsignedInteger"
+            },
+            "source": {
+              "enum": [
+                "REAL",
+                "SIM"
+              ]
+            },
+            "quality": {
+              "$ref": "#/$defs/quality"
+            }
+          }
+        }
+      ]
+    },
+    "numberOrNull": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "nonnegativeNumberOrNull": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "minimum": 0
+        }
+      ]
+    },
+    "percentageOrNull": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      ]
+    },
+    "telemetryData": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "lux": {
+          "$ref": "#/$defs/nonnegativeNumberOrNull"
+        },
+        "soilRaw": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          ]
+        },
+        "soilMoisturePct": {
+          "$ref": "#/$defs/percentageOrNull"
+        },
+        "temperatureC": {
+          "$ref": "#/$defs/numberOrNull"
+        },
+        "humidityPct": {
+          "$ref": "#/$defs/percentageOrNull"
+        },
+        "feedbackLux": {
+          "$ref": "#/$defs/nonnegativeNumberOrNull"
+        },
+        "pitchDeg": {
+          "$ref": "#/$defs/numberOrNull"
+        },
+        "rollDeg": {
+          "$ref": "#/$defs/numberOrNull"
+        }
+      },
+      "additionalProperties": false
+    },
+    "stateData": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "safetyMode": {
+          "enum": [
+            "INIT",
+            "NORMAL",
+            "MAINT",
+            "FAULT"
+          ]
+        },
+        "pumpMode": {
+          "enum": [
+            "IDLE",
+            "RUNNING",
+            "COOLDOWN"
+          ]
+        },
+        "lightOn": {
+          "type": "boolean"
+        },
+        "coverState": {
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "UNKNOWN"
+          ]
+        },
+        "faultCode": {
+          "$ref": "#/$defs/nonBlankString"
+        }
+      },
+      "additionalProperties": false
+    },
+    "eventData": {
+      "type": "object",
+      "required": [
+        "eventCode"
+      ],
+      "properties": {
+        "eventCode": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "coverState": {
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "UNKNOWN"
+          ]
+        },
+        "faultCode": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "pitchDeg": {
+          "type": "number"
+        },
+        "rollDeg": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "commandData": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "WATER_ONCE",
+            "SET_LIGHT",
+            "STOP_ALL",
+            "UPDATE_CONFIG"
+          ]
+        },
+        "durationMs": {
+          "$ref": "#/$defs/positiveSafeInteger"
+        },
+        "origin": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "lightOn": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ackData": {
+      "type": "object",
+      "required": [
+        "action",
+        "status"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "WATER_ONCE",
+            "SET_LIGHT",
+            "STOP_ALL",
+            "UPDATE_CONFIG"
+          ]
+        },
+        "status": {
+          "enum": [
+            "accepted",
+            "rejected",
+            "running",
+            "completed",
+            "failed"
+          ]
+        },
+        "reasonCode": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "actualDurationMs": {
+          "$ref": "#/$defs/safeUnsignedInteger"
+        },
+        "safetyModeAfter": {
+          "enum": [
+            "INIT",
+            "NORMAL",
+            "MAINT",
+            "FAULT"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "telemetry": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/deviceEnvelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "quality"
+          ],
+          "properties": {
+            "kind": {
+              "const": "telemetry"
+            },
+            "senderId": {
+              "enum": [
+                "A",
+                "B",
+                "C"
+              ]
+            },
+            "data": {
+              "$ref": "#/$defs/telemetryData"
+            },
+            "quality": {
+              "$ref": "#/$defs/quality"
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "senderId": {
+                "const": "A"
+              }
+            },
+            "required": [
+              "senderId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "lux"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "soilRaw"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "soilMoisturePct"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "temperatureC"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "humidityPct"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "senderId": {
+                "const": "B"
+              }
+            },
+            "required": [
+              "senderId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "feedbackLux"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "senderId": {
+                "const": "C"
+              }
+            },
+            "required": [
+              "senderId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "pitchDeg"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "rollDeg"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "state": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/deviceEnvelope"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "state"
+            },
+            "senderId": {
+              "enum": [
+                "A",
+                "B",
+                "C"
+              ]
+            },
+            "data": {
+              "$ref": "#/$defs/stateData"
+            },
+            "quality": {
+              "$ref": "#/$defs/quality"
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "coverState"
+                ]
+              }
+            },
+            "required": [
+              "data"
+            ]
+          },
+          "then": {
+            "required": [
+              "quality"
+            ]
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "event": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/deviceEnvelope"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "event"
+            },
+            "senderId": {
+              "enum": [
+                "A",
+                "B",
+                "C"
+              ]
+            },
+            "data": {
+              "$ref": "#/$defs/eventData"
+            },
+            "quality": {
+              "$ref": "#/$defs/quality"
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "required": [
+                      "coverState"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "pitchDeg"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "rollDeg"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "data"
+            ]
+          },
+          "then": {
+            "required": [
+              "quality"
+            ]
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "command": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/envelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "targetNodeId",
+            "requestId",
+            "issuedAtMs"
+          ],
+          "properties": {
+            "kind": {
+              "const": "command"
+            },
+            "senderId": {
+              "const": "SERVER"
+            },
+            "targetNodeId": {
+              "const": "B"
+            },
+            "requestId": {
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "issuedAtMs": {
+              "$ref": "#/$defs/safeUnsignedInteger"
+            },
+            "ttlMs": {
+              "$ref": "#/$defs/positiveSafeInteger"
+            },
+            "data": {
+              "$ref": "#/$defs/commandData"
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "const": "WATER_ONCE"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            },
+            "required": [
+              "data"
+            ]
+          },
+          "then": {
+            "required": [
+              "ttlMs"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "durationMs"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ack": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/deviceEnvelope"
+        },
+        {
+          "type": "object",
+          "required": [
+            "requestId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "ack"
+            },
+            "senderId": {
+              "const": "B"
+            },
+            "requestId": {
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "data": {
+              "$ref": "#/$defs/ackData"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}
