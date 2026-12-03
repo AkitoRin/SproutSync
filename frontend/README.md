@@ -8,34 +8,42 @@
 
 本项目已从 HBuilderX 工程改造为 **uni-app CLI 工程**（Vue3 + Vite），只需 Node.js 与微信开发者工具。
 
+> ⚠️ **本目录是仓库 npm workspaces 的成员**（根 `package.json` → `workspaces: ["contract","backend","frontend"]`）。
+> 依赖统一由**仓库根目录**管理，`frontend/` 下**没有也不应该有独立的 `package-lock.json`**。
+
 ```bash
-cd frontend
-npm install          # 首次执行，安装 uni-app 依赖（约 532 个包）
+# 在仓库根目录执行（不是 frontend 目录）
+cd SproutSync
+npm install          # 一次安装所有 workspace 的依赖
 ```
 
 ### 开发调试（推荐）
 
 ```bash
-npm run dev:mp-weixin
+# 方式一：根目录用 -w 指定 workspace（推荐）
+npm run dev:mp-weixin -w @sproutsync/frontend
+
+# 方式二：进到子目录执行（npm 会自动向上找 node_modules）
+cd frontend && npm run dev:mp-weixin
 ```
 
-- 产物输出到 `dist/dev/mp-weixin`，并持续监听源码改动自动重编译
+- 产物输出到 `frontend/dist/dev/mp-weixin`，并持续监听源码改动自动重编译
 - 微信开发者工具 → 导入项目 → 目录选择 **`frontend/dist/dev/mp-weixin`**
 - 保持该命令窗口常驻；改完代码开发者工具会自动刷新
 
 ### 生产构建
 
 ```bash
-npm run build:mp-weixin
+npm run build:mp-weixin -w @sproutsync/frontend
 ```
 
-- 产物输出到 `dist/build/mp-weixin`（已压缩，用于上传体验版/提审）
+- 产物输出到 `frontend/dist/build/mp-weixin`（已压缩，用于上传体验版/提审）
 - 微信开发者工具导入该目录即可预览、真机调试、上传
 
 ### H5 预览（可选）
 
 ```bash
-npm run dev:h5       # 浏览器打开，便于快速看样式
+npm run dev:h5 -w @sproutsync/frontend
 ```
 
 > ⚠️ **必须打开 `dist/**/mp-weixin` 目录，不能直接打开 `frontend` 根目录**。
@@ -49,29 +57,32 @@ npm run dev:h5       # 浏览器打开，便于快速看样式
 
 ```bash
 git clone <repo>
-cd frontend
-npm ci                # 按 package-lock.json 精确还原依赖（比 npm install 更快更稳）
-npm run dev:mp-weixin # 或 npm run build:mp-weixin
+cd SproutSync
+npm ci                                            # 按根 package-lock.json 还原所有 workspace 依赖
+npm run dev:mp-weixin -w @sproutsync/frontend     # 构建用 build:mp-weixin -w 同上
 ```
-
-> 已实测：从干净副本执行 `npm ci` → `npm run build:mp-weixin` 可成功编译，产物（68 个文件）与作者本机完全一致。
 
 ### 必须提交 / 不要提交
 
-| 提交 | 不提交（已在 `.gitignore`） |
+| 提交 | 不要提交（已在 `.gitignore`） |
 |---|---|
-| `package.json`、`package-lock.json` | `node_modules/` |
-| `src/`（全部源码与静态资源） | `dist/`（编译产物） |
+| `frontend/package.json` | `node_modules/` |
+| `src/`（全部源码与静态资源） | `frontend/dist/`（编译产物） |
 | `vite.config.js`、`index.html` | `unpackage/` |
-| `README.md`、`.editorconfig`、`.nvmrc` | `*.log` |
+| `README.md`、`.editorconfig` | `*.log` |
+| **根目录 `package-lock.json`**（仓库统一维护） | `frontend/package-lock.json`（**禁止**，见下） |
 
-⚠️ **`package-lock.json` 必须提交**。uni-app 的依赖是 `3.0.0-alpha-*` 形式，没有 lock 文件时不同时间安装可能解析到不同版本，导致「我这儿能编译、你那儿报错」。
+⚠️ **`frontend/` 下不能有独立的 `package-lock.json`**。本项目是 npm workspaces，依赖树由**仓库根目录**的 lock 统一锁定；子目录放独立 lock 会让根 `npm ci` 校验失败（CI 报 `lock file out of sync`）。
+
+⚠️ **改完 `frontend/package.json` 的依赖后，必须在根目录执行 `npm install` 并提交根 `package-lock.json`**，否则 CI 的 `npm ci` 会因 lock 不一致而失败。
 
 ### 环境要求
 
-- **Node.js ≥ 18**（`.nvmrc` 标注 22，为实际验证版本；vite 5 最低要求 18）
-- npm ≥ 8
+- **Node.js 24.22.3** —— 由根 `.nvmrc` 与根 `package.json` 的 `engines` 强制，且根 `.npmrc` 开启了 `engine-strict=true`
+- npm ≥ 11.6.1
 - 微信开发者工具（仅用于预览，编译不依赖它）
+
+> 版本不一致时 `npm install` 会直接报 `EBADENGINE`。用 `nvm use`（自动读取根 `.nvmrc`）切到 24.22.3 再操作。
 
 ### AppID 说明
 
