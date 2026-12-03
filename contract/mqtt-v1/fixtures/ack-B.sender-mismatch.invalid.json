@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "ack",
+  "senderId": "C",
+  "bootId": "boot-b-0003",
+  "seq": 316,
+  "uptimeMs": 248000,
+  "source": "REAL",
+  "requestId": "req-wrong-sender",
+  "data": { "action": "WATER_ONCE", "status": "rejected" }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "kind": "ack",
+  "senderId": "B",
+  "bootId": "boot-b-0003",
+  "seq": 312,
+  "uptimeMs": 245100,
+  "source": "REAL",
+  "requestId": "req-review-001",
+  "data": {
+    "action": "WATER_ONCE",
+    "status": "rejected",
+    "reasonCode": "REJECTED_MAINT_OPEN",
+    "actualDurationMs": 0,
+    "safetyModeAfter": "MAINT"
+  }
+}

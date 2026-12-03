@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="360" viewBox="0 0 240 360" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="eyes-title">
+  <title id="eyes-title">可选表情：豆豆眼、腮红与微笑</title>
+
+  <!-- 此图层可整张省略。以成长期为基准；幼苗下移 32 px，成熟期上移 31 px。 -->
+  <g fill="#f6a99e" opacity=".85">
+    <ellipse cx="101" cy="202.5" rx="5.8" ry="3.2"/>
+    <ellipse cx="143" cy="202.5" rx="5.8" ry="3.2"/>
+  </g>
+  <g fill="#40594a">
+    <ellipse cx="110" cy="194" rx="3.6" ry="5" transform="rotate(-6 110 194)"/>
+    <ellipse cx="134" cy="194" rx="3.6" ry="5" transform="rotate(6 134 194)"/>
+  </g>
+  <g fill="#fffae0">
+    <circle cx="109.1" cy="192.1" r="1.15"/>
+    <circle cx="133.1" cy="192.1" r="1.15"/>
+  </g>
+  <path d="M117.5 200 Q122 206 126.5 200" fill="none" stroke="#40594a" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
