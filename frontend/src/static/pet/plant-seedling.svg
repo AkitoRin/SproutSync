@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="360" viewBox="0 0 240 360" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="seedling-title">
+  <title id="seedling-title">豆芽形幼苗</title>
+  <defs>
+    <linearGradient id="seedling-bud" x1="10%" y1="5%" x2="85%" y2="100%">
+      <stop stop-color="#e0f2ac"/><stop offset="1" stop-color="#9ad09c"/>
+    </linearGradient>
+  </defs>
+
+  <g stroke="#528169" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 一大一小的子叶，像软软的兔耳朵。 -->
+    <path d="M112 216 C96 222 77 210 71 196 C65 181 77 175 89 181 C105 187 113 202 112 216 Z" fill="#b0dcab"/>
+    <path d="M121 214 C114 198 122 178 137 167 C150 157 164 164 160 179 C157 194 141 211 121 214 Z" fill="#cce9a8"/>
+    <path d="M81 188 Q92 189 99 197 M141 174 Q147 169 152 170" fill="none" stroke="#f3f7d1" stroke-width="3"/>
+    <path d="M105 211 Q94 202 85 200 M129 203 Q138 194 145 186" fill="none" stroke="#76ad80" stroke-width="2.1"/>
+
+    <path d="M100 286 C100 273 88 257 87 239 C85 219 98 207 118 206 C141 205 155 219 155 239 C155 257 140 273 140 286 C130 291 110 291 100 286 Z" fill="url(#seedling-bud)"/>
+    <path d="M94 250 C104 269 132 271 149 250 C145 265 140 277 140 286 C130 291 110 291 100 286 C100 275 95 261 94 250 Z" fill="#79b88f" opacity=".37" stroke="none"/>
+    <path d="M96 235 Q96 224 106 219" fill="none" stroke="#f7fad4"/>
+    <circle cx="112" cy="217" r="1.6" fill="#f7fad4" stroke="none"/>
+  </g>
+</svg>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="360" viewBox="0 0 240 360" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="growing-title">
+  <title id="growing-title">抱着嫩叶的成长期盆栽</title>
+  <defs>
+    <linearGradient id="growing-core" x1="12%" y1="0%" x2="87%" y2="100%">
+      <stop stop-color="#e0f2ac"/><stop offset="1" stop-color="#96cc96"/>
+    </linearGradient>
+  </defs>
+
+  <g stroke="#528169" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 背后的三片叶子高低错开，像一顶小叶冠。 -->
+    <path d="M101 192 C79 191 61 171 61 154 C61 142 72 139 83 146 C100 154 109 176 101 192 Z" fill="#a9d8ab"/>
+    <path d="M116 170 C103 158 101 135 108 121 C114 109 125 109 131 122 C138 139 131 158 116 170 Z" fill="#d6eca6"/>
+    <path d="M136 187 C130 171 144 153 159 148 C170 144 181 148 177 160 C173 175 153 189 136 187 Z" fill="#b6dfac"/>
+    <path d="M69 153 Q80 151 87 161 M115 127 Q118 120 122 123 M157 158 Q164 154 168 155" fill="none" stroke="#f3f7d1" stroke-width="3"/>
+    <path d="M98 181 Q87 169 78 165 M118 155 Q120 144 120 136 M148 175 Q156 169 163 166" fill="none" stroke="#76ad80" stroke-width="2.1"/>
+
+    <path d="M99 286 C99 268 82 245 81 215 C80 183 95 161 120 161 C148 161 163 185 160 215 C158 245 141 268 141 286 C130 291 110 291 99 286 Z" fill="url(#growing-core)"/>
+    <path d="M84 229 C98 251 141 255 158 228 C152 251 141 273 141 286 C130 291 110 291 99 286 C99 269 87 246 84 229 Z" fill="#73b386" opacity=".34" stroke="none"/>
+    <path d="M91 199 Q94 184 105 177 M111 174 L114 173" fill="none" stroke="#f7fad4"/>
+
+    <path d="M102 259 C85 263 65 255 56 240 C49 228 55 216 68 220 C85 222 99 239 102 259 Z" fill="#b7e2b4"/>
+    <path d="M141 255 C142 236 156 220 171 216 C185 212 191 221 185 233 C177 249 158 259 141 255 Z" fill="#c9e5a8"/>
+    <path d="M61 230 Q66 226 76 231 M165 225 Q172 221 177 222" fill="none" stroke="#f3f7d1" stroke-width="3"/>
+    <path d="M96 255 Q82 245 68 239 M148 250 Q160 242 173 235" fill="none" stroke="#76ad80" stroke-width="2.1"/>
+  </g>
+</svg>

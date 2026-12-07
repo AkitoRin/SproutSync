@@ -1,0 +1,72 @@
+{
+  "pages": [
+    {
+      "path": "pages/index/index",
+      "style": {
+        "navigationBarTitleText": "小绿",
+        "enablePullDownRefresh": false
+      }
+    },
+    {
+      "path": "pages/detail/detail",
+      "style": {
+        "navigationBarTitleText": "成长日记",
+        "enablePullDownRefresh": false
+      }
+    },
+    {
+      "path": "pages/settings/settings",
+      "style": {
+        "navigationBarTitleText": "照料小贴士",
+        "enablePullDownRefresh": false
+      }
+    },
+    {
+      "path": "pages/debug/debug",
+      "style": {
+        "navigationBarTitleText": "调试",
+        "enablePullDownRefresh": false
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "SproutSync",
+    "navigationBarBackgroundColor": "#EAF7F0",
+    "backgroundColor": "#EAF7F0",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#8a9a8c",
+    "selectedColor": "#2e9e63",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "小绿",
+        "iconPath": "static/icons/home-normal.png",
+        "selectedIconPath": "static/icons/home-active.png"
+      },
+      {
+        "pagePath": "pages/detail/detail",
+        "text": "日记",
+        "iconPath": "static/icons/diary-normal.png",
+        "selectedIconPath": "static/icons/diary-active.png"
+      },
+      {
+        "pagePath": "pages/settings/settings",
+        "text": "贴士",
+        "iconPath": "static/icons/tips-normal.png",
+        "selectedIconPath": "static/icons/tips-active.png"
+      },
+      {
+        "pagePath": "pages/debug/debug",
+        "text": "调试",
+        "iconPath": "static/icons/debug-normal.png",
+        "selectedIconPath": "static/icons/debug-active.png"
+      }
+    ]
+  },
+  "uniIdRouter": {}
+}
