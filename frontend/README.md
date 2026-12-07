@@ -46,6 +46,8 @@ npm run build:mp-weixin -w @sproutsync/frontend
 npm run dev:h5 -w @sproutsync/frontend
 ```
 
+同一台电脑上的 SproutSync 后端运行在 `127.0.0.1:3000` 时，打开 H5 页面并进入 **调试 → 实机联调**。面板通过开发服务器的代理读取后端的 MQTT 状态、B 的反馈光照、C 的姿态和盖状态。点击「刷新实机数据」可查看新的接收序号与时间。首页和调试页的演示预设使用原有的模拟数据。
+
 > ⚠️ **必须打开 `dist/**/mp-weixin` 目录，不能直接打开 `frontend` 根目录**。
 > 微信开发者工具只认识小程序产物（`app.json` + `project.config.json`），`src/` 里的 `.vue` 是源码，工具无法解析。
 >

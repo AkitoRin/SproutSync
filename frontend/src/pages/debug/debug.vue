@@ -3,8 +3,38 @@
 		<view class="header">
 			<view class="eyebrow">DEBUG PANEL · 调试模式</view>
 			<view class="title">功能测试台</view>
-			<view class="sub">这里改的是本地演示数据，不影响真实设备</view>
+			<view class="sub">演示预设保存在本机</view>
 		</view>
+
+		<!-- #ifdef H5 -->
+		<view class="section-title">实机联调</view>
+		<view class="result card">
+			<view v-if="realError" class="reason">{{ realError }}</view>
+			<template v-if="realReadings">
+				<view class="result-row">
+					<text>后端 MQTT</text>
+					<text>{{ realReadings.ready ? '已连接并订阅' : '未就绪' }}</text>
+				</view>
+				<view class="result-row">
+					<text>B · 反馈光照</text>
+					<text class="mono">{{ reading(realReadings.b?.feedbackLux, ' lx') }}</text>
+				</view>
+				<view class="reason">{{ receivedLabel(realReadings.b) }}</view>
+				<view class="result-row">
+					<text>C · 俯仰 / 横滚</text>
+					<text class="mono">{{ reading(realReadings.c?.pitchDeg, '°') }} / {{ reading(realReadings.c?.rollDeg, '°') }}</text>
+				</view>
+				<view class="reason">{{ receivedLabel(realReadings.c) }}</view>
+				<view class="result-row">
+					<text>C · 盖状态</text>
+					<text class="mono">{{ realReadings.cover }}{{ realReadings.staleCover ? '（已过期）' : '' }}</text>
+				</view>
+			</template>
+			<button class="btn btn--ghost cycle-btn" :disabled="realLoading" @click="refreshRealReadings">
+				{{ realLoading ? '正在读取' : '刷新实机数据' }}
+			</button>
+		</view>
+		<!-- #endif -->
 
 		<!-- 状态切换 -->
 		<view class="section-title">切换盆栽状态</view>
@@ -124,6 +154,9 @@ export default {
 			fsmPhase: 'IDLE',
 			fsmLabel: '待命',
 			presetJson: '',
+			realReadings: null,
+			realLoading: false,
+			realError: '',
 			reduceMotion: false
 		}
 	},
@@ -133,6 +166,9 @@ export default {
 	},
 	onShow() {
 		motion.sync(this)
+		// #ifdef H5
+		this.refreshRealReadings()
+		// #endif
 	},
 	onUnload() {
 		if (this._timers) {
@@ -141,6 +177,46 @@ export default {
 		}
 	},
 	methods: {
+		// #ifdef H5
+		async refreshRealReadings() {
+			if (this.realLoading) return
+			this.realLoading = true
+			this.realError = ''
+			const read = async (path) => {
+				const response = await fetch('/api' + path, { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+				if (!response.ok) throw new Error('联调接口访问失败')
+				return response.json()
+			}
+			try {
+				const [health, b, c, current] = await Promise.all([
+					read('/health'),
+					read('/devices/B/telemetry?source=REAL&limit=1'),
+					read('/devices/C/telemetry?source=REAL&limit=1'),
+					read('/devices/C/state?source=REAL')
+				])
+				const coverState = current?.payloadJson ? JSON.parse(current.payloadJson).data?.coverState : null
+				this.realReadings = {
+					ready: health.mqttConnected && health.subscriptionsReady,
+					b: b[0],
+					c: c[0],
+					cover: coverState ?? '暂无状态',
+					staleCover: !!coverState && !current.observedFresh
+				}
+			} catch {
+				this.realReadings = null
+				this.realError = '读取失败，请确认本机后端已启动后重试'
+			} finally {
+				this.realLoading = false
+			}
+		},
+		reading(value, unit) {
+			return Number.isFinite(value) ? value.toFixed(2) + unit : '—'
+		},
+		receivedLabel(sample) {
+			if (!sample) return '暂无真实上报'
+			return 'REAL · seq ' + sample.seq + ' · ' + new Date(sample.receivedAt).toLocaleString()
+		},
+		// #endif
 		stateIcon(key) {
 			return STATE_ICONS[key] || '☀'
 		},
