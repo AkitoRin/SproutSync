@@ -11,8 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../../applications/SproutSync/src/sproutsync_boot.c"
-#include "../../applications/SproutSync/src/sproutsync_main.c"
+#include "../../applications/SproutSync/common/identity/sproutsync_boot.c"
+#include "../../applications/SproutSync/common/runtime/sproutsync_main.c"
 
 static unsigned int random_calls;
 static uint32_t random_result;
@@ -50,6 +50,24 @@ void *osThreadNew(osThreadFunc_t function, void *argument, const osThreadAttr_t 
     return NULL;
 }
 int SproutSyncInputsStart(void) { return 0; }
+int SproutSyncNodeStart(void) { return 0; }
+int SproutSyncNodeHardwareInit(void) { return 0; }
+int SproutSyncNodePublishCycle(SproutSyncMqtt *mqtt, const char *boot_id,
+    uint64_t *seq, uint64_t uptime_ms)
+{
+    (void)mqtt; (void)uptime_ms;
+    ++publish_calls;
+    if (publish_calls == 1U) {
+        (void)strcpy(first_boot, boot_id);
+        first_seq = *seq;
+        ++(*seq);
+        return -1;
+    }
+    assert(strcmp(first_boot, boot_id) == 0);
+    assert(first_seq == 0U && *seq == 1U);
+    ++(*seq);
+    longjmp(stop_task, 1);
+}
 int SproutSyncWifiConnect(void) { ++wifi_calls; return 0; }
 int SproutSyncBh1750Init(void) { return 0; }
 int SproutSyncBh1750Read(float *lux) { *lux = 42.5f; ticks_now += 18U; return 0; }

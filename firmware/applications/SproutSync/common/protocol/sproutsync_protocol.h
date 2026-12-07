@@ -27,7 +27,11 @@
 #define SPROUTSYNC_QUALITY_FIELD "feedbackLux"
 #define SPROUTSYNC_DATA_FIELD "feedbackLux"
 #elif defined(SPROUTSYNC_NODE_PROFILE_C) && !defined(SPROUTSYNC_NODE_PROFILE_A) && !defined(SPROUTSYNC_NODE_PROFILE_B)
-#error "C 节点需要先接入 MPU6050 驱动和姿态消息编码，当前固件暂不允许直接构建"
+#define SPROUTSYNC_NODE_ID "C"
+#define SPROUTSYNC_BOOT_ID_PREFIX "boot-c-"
+#define SPROUTSYNC_TELEMETRY_TOPIC "sproutsync/v1/telemetry/C"
+#define SPROUTSYNC_STATE_TOPIC "sproutsync/v1/state/C"
+#define SPROUTSYNC_EVENT_TOPIC "sproutsync/v1/event/C"
 #else
 #error "请在 sproutsync_private_config.h 中且只选择一个 SPROUTSYNC_NODE_PROFILE_A/B/C"
 #endif
@@ -36,7 +40,8 @@
 #define SPROUTSYNC_SCHEMA_VERSION 1
 /** 当前 M1-B1 固件发布的消息类型。 */
 #define SPROUTSYNC_KIND_TELEMETRY "telemetry"
-/** 表示样本来自实际连接的 BH1750。 */
+#define SPROUTSYNC_KIND_EVENT "event"
+/** 表示样本来自实际传感器采集路径；故障样本仍保留 REAL 并标记 invalid。 */
 #define SPROUTSYNC_SOURCE_REAL "REAL"
 #define SPROUTSYNC_QUALITY_OK "ok"
 #define SPROUTSYNC_QUALITY_INVALID "invalid"

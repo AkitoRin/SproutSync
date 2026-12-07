@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../../applications/SproutSync/src/sproutsync_input_state.h"
+#include "../../applications/SproutSync/nodes/B/sproutsync_input_state.h"
 
 static unsigned int failures;
 

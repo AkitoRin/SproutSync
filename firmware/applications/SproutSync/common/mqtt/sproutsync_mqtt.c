@@ -1,9 +1,10 @@
 /**
  * @file sproutsync_mqtt.c
- * @brief Paho MQTT 3.1.1 连接和遥测编码器。
+ * @brief Paho MQTT 3.1.1 连接、订阅扩展和遥测编码器。
  *
- * 本模块负责当前编译角色的遥测路径，B 角色刻意不订阅 command/B，并使用 QoS 0、
- * retained=false，符合 v0.6 对周期遥测的传输建议。
+ * 本模块只负责公共 MQTT 传输和遥测编码；具体节点是否订阅其他 Topic，交给
+ * nodes/ 下的节点钩子决定。周期遥测使用 QoS 0、retained=false，符合 v0.6
+ * 的传输建议；command Topic 仍由节点安全策略单独决定。
  */
 #include <stdio.h>
 #include <string.h>
@@ -15,61 +16,12 @@
 #include "sproutsync_private_config.h"
 #include "sproutsync_protocol.h"
 #include "sproutsync_mqtt.h"
-#include "sproutsync_inputs.h"
 
 /** 判断可选凭据是否至少包含一个字符。 */
 static int HasText(const char *value)
 {
     return value != NULL && value[0] != '\0';
 }
-
-#if defined(SPROUTSYNC_NODE_PROFILE_B)
-#define SPROUTSYNC_TOPIC_SCAN_MAX 64U
-
-/**
- * 将 B 收到的 A/C 消息非阻塞复制到有界队列。
- *
- * JSON 解析与观察状态更新在工作任务完成。消息超长时整帧拒收，不能把
- * 截断后的预览当作原始 JSON。日志出现 RX 不等于已经通过解析或安全许可。
- */
-static void SproutSyncMessageArrived(MessageData *data)
-{
-    const char *topic;
-    size_t topic_length;
-    int rc;
-
-    if (data == NULL || data->topicName == NULL || data->message == NULL) {
-        return;
-    }
-
-    if (data->topicName->cstring != NULL) {
-        topic = data->topicName->cstring;
-        topic_length = 0;
-        while (topic_length < SPROUTSYNC_TOPIC_SCAN_MAX && topic[topic_length] != '\0') {
-            ++topic_length;
-        }
-    } else {
-        if (data->topicName->lenstring.len < 0 ||
-            (data->topicName->lenstring.len > 0 && data->topicName->lenstring.data == NULL)) {
-            printf("[SproutSync][MQTT][RX] invalid Topic buffer\r\n");
-            return;
-        }
-        topic = data->topicName->lenstring.data;
-        topic_length = (size_t)data->topicName->lenstring.len;
-    }
-    if (data->message->payloadlen > 0U && data->message->payload == NULL) {
-        printf("[SproutSync][MQTT][RX] invalid payload buffer\r\n");
-        return;
-    }
-
-    rc = SproutSyncInputsEnqueue(topic, topic_length, (const char *)data->message->payload,
-        data->message->payloadlen, (int)data->message->qos,
-        (int)data->message->retained, (int)data->message->dup);
-    printf("[SproutSync][MQTT][RX] queue=%s qos=%d retain=%u dup=%u\r\n",
-        rc == 0 ? "accepted" : "rejected", (int)data->message->qos,
-        (unsigned int)data->message->retained, (unsigned int)data->message->dup);
-}
-#endif
 
 /**
  * 建立 TCP、初始化 Paho，并完成 MQTT 3.1.1 CONNECT 交互。
@@ -142,57 +94,19 @@ int SproutSyncMqttConnect(SproutSyncMqtt *mqtt)
 }
 
 /**
- * 订阅 B 在 M1 多板接收阶段需要观察的 Topic。
+ * 调用当前节点的订阅扩展。
  *
- * `command/B` 暂时不订阅，避免在执行器安全规则评审完成前接收远程命令。
+ * A 当前没有输入订阅，B 注册 A/C 观察订阅；C 的订阅由 C 节点实现。
  */
 int SproutSyncMqttSubscribeInputs(SproutSyncMqtt *mqtt)
 {
-#if !defined(SPROUTSYNC_NODE_PROFILE_B)
-    (void)mqtt;
-    return 0;
-#else
-    static const struct {
-        const char *topic;
-        enum QoS qos;
-    } subscriptions[] = {
-        {"sproutsync/v1/telemetry/A", QOS0},
-        {"sproutsync/v1/state/C", QOS1},
-        {"sproutsync/v1/event/C", QOS1},
-    };
-
-    if (mqtt == NULL) {
-        return -1;
-    }
-
-    for (size_t i = 0; i < sizeof(subscriptions) / sizeof(subscriptions[0]); ++i) {
-        MQTTSubackData result = {SUBFAIL};
-        int rc = MQTTSubscribeWithResults(
-            &mqtt->client,
-            subscriptions[i].topic,
-            subscriptions[i].qos,
-            SproutSyncMessageArrived,
-            &result);
-        /* 固定 SDK 的 Paho 在 SUBACK=0x80 时也可能返回 rc=0，必须核对授权值。 */
-        if (rc != 0 || result.grantedQoS != subscriptions[i].qos) {
-            printf("[SproutSync][MQTT] subscribe failed topic=%s rc=%d requested=%d granted=%d\r\n",
-                subscriptions[i].topic, rc, (int)subscriptions[i].qos, (int)result.grantedQoS);
-            return -1;
-        }
-        printf("[SproutSync][MQTT] subscribed topic=%s granted=%d\r\n",
-            subscriptions[i].topic, (int)result.grantedQoS);
-    }
-
-    return 0;
-#endif
+    return SproutSyncNodeSubscribeInputs(mqtt);
 }
 
 /** 连接存在时关闭 MQTT 会话和 TCP socket。 */
 void SproutSyncMqttDisconnect(SproutSyncMqtt *mqtt)
 {
-#if defined(SPROUTSYNC_NODE_PROFILE_B)
-    SproutSyncInputsInvalidate();
-#endif
+    SproutSyncNodeMqttDisconnected();
     if (mqtt == NULL || !mqtt->connected) {
         return;
     }
@@ -212,6 +126,34 @@ int SproutSyncMqttYield(SproutSyncMqtt *mqtt, int timeout_ms)
     return MQTTYield(&mqtt->client, timeout_ms);
 }
 
+int SproutSyncMqttPublishPayload(SproutSyncMqtt *mqtt, const char *topic,
+    enum QoS qos, const char *payload)
+{
+    MQTTMessage message = {0};
+    size_t length = 0;
+    int rc;
+    int telemetry;
+
+    if (mqtt == NULL || !mqtt->connected || topic == NULL || payload == NULL) return -1;
+    telemetry = strcmp(topic, "sproutsync/v1/telemetry/" SPROUTSYNC_NODE_ID) == 0;
+    if (!telemetry && strcmp(topic, "sproutsync/v1/state/" SPROUTSYNC_NODE_ID) != 0 &&
+        strcmp(topic, "sproutsync/v1/event/" SPROUTSYNC_NODE_ID) != 0) return -1;
+    if (qos != (telemetry ? QOS0 : QOS1)) return -1;
+    while (length <= 768U && payload[length] != '\0') ++length;
+    if (length == 0U || length > 768U) return -1;
+    message.qos = qos;
+    message.retained = 0;
+    message.dup = 0;
+    message.payload = (void *)payload;
+    message.payloadlen = length;
+    rc = MQTTPublish(&mqtt->client, topic, &message);
+    /* 串口只打印有界摘要；完整 JSON 由 Broker/后端记录，避免 SDK printf 截断。 */
+    printf("[SproutSync][MQTT] publish topic=%s rc=%d qos=%d bytes=%u\r\n",
+        topic, rc, (int)qos, (unsigned int)length);
+    return rc;
+}
+
+#if defined(SPROUTSYNC_NODE_PROFILE_A) || defined(SPROUTSYNC_NODE_PROFILE_B)
 /**
  * 构造 v1 遥测信封并发布到当前编译角色的 telemetry Topic。
  *
@@ -230,7 +172,6 @@ int SproutSyncMqttPublishTelemetry(
     cJSON *quality = NULL;
     cJSON *data = NULL;
     char *payload = NULL;
-    MQTTMessage message = {0};
     int rc = -1;
 
     if (mqtt == NULL || !mqtt->connected || boot_id == NULL) {
@@ -269,15 +210,7 @@ int SproutSyncMqttPublishTelemetry(
         goto cleanup;
     }
 
-    message.qos = QOS0;
-    message.retained = 0;
-    message.dup = 0;
-    message.payload = payload;
-    message.payloadlen = strlen(payload);
-
-    rc = MQTTPublish(&mqtt->client, SPROUTSYNC_TELEMETRY_TOPIC, &message);
-    printf("[SproutSync][MQTT] publish topic=%s rc=%d payload=%s\r\n",
-        SPROUTSYNC_TELEMETRY_TOPIC, rc, payload);
+    rc = SproutSyncMqttPublishPayload(mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, payload);
 
 cleanup:
     if (payload != NULL) {
@@ -288,3 +221,4 @@ cleanup:
     }
     return rc;
 }
+#endif

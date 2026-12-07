@@ -2,6 +2,6 @@ import("//build/lite/config/component/lite_component.gni")
 
 lite_component("app") {
     features = [
-        "src:sproutsync_app",
+        "common:sproutsync_app",
     ]
 }

@@ -9,7 +9,7 @@
 #include <string.h>
 static int HostPrintf(const char *format, ...);
 #define printf HostPrintf
-#include "../../applications/SproutSync/src/sproutsync_inputs.c"
+#include "../../applications/SproutSync/nodes/B/sproutsync_inputs.c"
 #undef printf
 
 static InputFrame queued[INPUT_QUEUE_DEPTH];

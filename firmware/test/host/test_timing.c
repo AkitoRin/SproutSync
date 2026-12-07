@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "../../applications/SproutSync/src/sproutsync_main.c"
+#include "../../applications/SproutSync/common/runtime/sproutsync_main.c"
 
 static uint32_t tick_frequency;
 static uint32_t ticks_now;
@@ -42,6 +42,15 @@ int SproutSyncBuildBootId(char *buffer, size_t capacity)
 { (void)buffer; (void)capacity; assert(!"Unexpected boot identifier generation"); return -1; }
 int SproutSyncWifiConnect(void) { assert(!"Unexpected Wi-Fi call"); return -1; }
 int SproutSyncInputsStart(void) { assert(!"Unexpected input task start"); return -1; }
+int SproutSyncNodeStart(void) { return 0; }
+int SproutSyncNodeHardwareInit(void) { assert(!"Unexpected node hardware initialization"); return -1; }
+int SproutSyncNodePublishCycle(SproutSyncMqtt *mqtt, const char *boot_id,
+    uint64_t *seq, uint64_t uptime_ms)
+{
+    (void)mqtt; (void)boot_id; (void)seq; (void)uptime_ms;
+    assert(!"Unexpected node publish");
+    return -1;
+}
 int SproutSyncBh1750Init(void) { assert(!"Unexpected sensor initialization"); return -1; }
 int SproutSyncBh1750Read(float *lux) { (void)lux; assert(!"Unexpected sensor read"); return -1; }
 int SproutSyncMqttConnect(SproutSyncMqtt *mqtt) { (void)mqtt; assert(!"Unexpected MQTT connect"); return -1; }

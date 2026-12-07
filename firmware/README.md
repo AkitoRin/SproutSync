@@ -9,15 +9,11 @@
 ~~~text
 SproutSync/
 ├── BUILD.gn
-├── include/
-│   └── sproutsync_protocol.h
-└── src/
-    ├── BUILD.gn
-    ├── sproutsync_main.c
-    ├── sproutsync_wifi.c/.h
-    ├── sproutsync_bh1750.c/.h
-    ├── sproutsync_mqtt.c/.h
-    └── sproutsync_private_config.h.example
+├── common/                 # A/B/C 共用的通信、身份和运行基础设施
+├── boards/                 # 按扩展板组织的传感器驱动
+├── nodes/                  # 按节点组织的业务逻辑
+├── config/                 # 私有配置模板（真实配置不提交）
+└── README.md
 ~~~
 
 实现使用固定 SDK 基线中的官方示例 API：
@@ -25,14 +21,14 @@ SproutSync/
 - Wi-Fi STA：D2/D5 的 <code>wifi_device.h</code>、DHCP 和 <code>wlan0</code>；
 - MQTT：D5 的 Eclipse Paho MQTT C 客户端，MQTT 3.1.1，telemetry 使用 QoS 0、非 retained；
 - BH1750：C3 <code>E53_SC1.c</code> 的 I2C1、GPIO0/1、地址 <code>0x23</code> 和 <code>raw / 1.2</code> 换算；
-- JSON：SDK 自带 <code>third_party/cJSON</code>；<code>include/sproutsync_protocol.h</code> 保存与 contract C99 头文件一致的线上字段名。
+- JSON：SDK 自带 <code>third_party/cJSON</code>；公共线上字段定义位于 <code>common/protocol/</code>，B 的输入解析器位于 <code>nodes/B/</code>。
 
 ## 私有配置
 
 先复制：
 
 ~~~sh
-cp applications/SproutSync/src/sproutsync_private_config.h.example applications/SproutSync/src/sproutsync_private_config.h
+cp applications/SproutSync/config/sproutsync_private_config.h.example applications/SproutSync/config/sproutsync_private_config.h
 ~~~
 
 只在 Ubuntu 私有 SDK 工作区填写：
@@ -40,10 +36,10 @@ cp applications/SproutSync/src/sproutsync_private_config.h.example applications/
 - 手机热点 SSID 和密码；
 - Windows Broker 在热点局域网中的 IP；
 - MQTT 用户名和密码（如果 Broker 启用认证）；
-- 选择一个节点构建身份：当前 B 使用 <code>SPROUTSYNC_NODE_PROFILE_B</code>；A 构建时改为 <code>SPROUTSYNC_NODE_PROFILE_A</code>。C 需要先完成 MPU6050 驱动后才能构建。
+- 选择一个节点构建身份：当前 B 使用 <code>SPROUTSYNC_NODE_PROFILE_B</code>；A 构建时改为 <code>SPROUTSYNC_NODE_PROFILE_A</code>。C 当前有 MPU6050 遥测与 UNKNOWN 状态编码，需使用自己的账号配置并单独构建，详见应用目录 README。
 - 与节点身份匹配的 MQTT client ID、用户名和密码；例如 B 使用 <code>sproutsync-B</code> 和 B 账户。
 
-真实 <code>sproutsync_private_config.h</code> 已被 <code>.gitignore</code> 排除，不能复制回公共仓库。
+真实 <code>config/sproutsync_private_config.h</code> 已被 <code>.gitignore</code> 排除，不能复制回公共仓库。
 
 ## 当前消息
 
@@ -141,7 +137,7 @@ Windows 防火墙只允许手机热点/可信局域网网段访问该端口；�
 
 旧的 feedbackLux 固件已经完成真实后端入库验收；下面步骤验证的是新加入的订阅修复，不能混用为同一份固件证据。
 
-1. 用 WinSCP 将 Windows 的 `firmware/applications/SproutSync/` 复制到 Ubuntu 专用 SDK 的 `applications/SproutSync/`。只覆盖公共源码，不删除或用 `.example` 覆盖已有 `src/sproutsync_private_config.h`。
+1. 用 WinSCP 将 Windows 的 `firmware/applications/SproutSync/` 复制到 Ubuntu 专用 SDK 的 `applications/SproutSync/`。只覆盖公共源码，不删除或用 `.example` 覆盖已有 `config/sproutsync_private_config.h`。
 2. 在 Ubuntu 私有配置中确认只启用 `#define SPROUTSYNC_NODE_PROFILE_B 1`，使用 B 账号、B 密码、`sproutsync-B` client ID；Broker 地址必须仍与手机热点中 Windows 的地址一致。
 3. 在 Ubuntu 执行下面的命令。构建失败时停下，不把旧的 bin 当成本轮新产物。
 
@@ -181,7 +177,7 @@ publish topic=sproutsync/v1/telemetry/B rc=0
 
 ## 随机 bootId 与本轮验证（2026-11-18）
 
-旧固件曾使用启动 Tick，出现过 `boot-b-12`、`boot-b-37`，它们可能跨重启重复。新实现位于 `src/sproutsync_boot.c/.h`：启动时调用固定 SDK 的 `hi_cipher_trng_get_random_bytes()` 获取 16 字节，编码为 `boot-b-`（A 为 `boot-a-`）加 32 位十六进制随机串。128 位随机标识将碰撞概率降至实际可忽略的水平，不代表不同会话的时间先后。
+旧固件曾使用启动 Tick，出现过 `boot-b-12`、`boot-b-37`，它们可能跨重启重复。新实现位于 `common/identity/sproutsync_boot.c/.h`：启动时调用固定 SDK 的 `hi_cipher_trng_get_random_bytes()` 获取 16 字节，编码为 `boot-b-`（A 为 `boot-a-`）加 32 位十六进制随机串。128 位随机标识将碰撞概率降至实际可忽略的水平，不代表不同会话的时间先后。
 
 已核对固定 SDK 启动顺序：`app_main.c` 的 `peripheral_init()` 初始化 Cipher，之后 `HOS_SystemInit()` 才运行 SproutSync 的应用初始化。本模块不重复初始化 Cipher，不使用 `rand()`、Tick 回退或 Flash/NV 计数器。生成失败、输出全零或缓冲区不足时清空输出并返回错误；主任务在 Wi-Fi/MQTT 之前停止，不发布无效会话。
 
@@ -221,10 +217,10 @@ bootId 只在本次应用启动生成一次，MQTT 断线重连保留 bootId 和
 
 | 文件 | 具体职责 |
 |---|---|
-| `src/sproutsync_mqtt.c` | 仍订阅原三个 Topic，回调只把原始数据入队 |
-| `src/sproutsync_input_protocol.c/.h` | 使用真实 cJSON 检查字段、枚举、Topic 身份和 null 质量规则 |
-| `src/sproutsync_input_state.c/.h` | 保存 A 光照、C 维护观察，处理重复、乱序、质量失效与超时 |
-| `src/sproutsync_inputs.c/.h` | 管理队列、工作任务、断线和丢帧代次；输出有界摘要 |
+| `common/mqtt/` | 公共 MQTT 连接、重连、发布和回调入口；节点目录决定具体订阅行为 |
+| `nodes/B/sproutsync_input_protocol.c/.h` | 使用真实 cJSON 检查字段、枚举、Topic 身份和 null 质量规则 |
+| `nodes/B/sproutsync_input_state.c/.h` | 保存 A 光照、C 维护观察，处理重复、乱序、质量失效与超时 |
+| `nodes/B/sproutsync_inputs.c/.h` | 管理队列、工作任务、断线和丢帧代次；输出有界摘要 |
 
 队列最多 4 帧，每帧 JSON 最多 768 字节，Topic、bootId、eventCode 的本地上限为 63 字节。固定 SDK cJSON 数字 token 上限为 63 字节；超长数值表示会拒绝。重复 JSON 键、嵌入 NUL、非法 UTF-8、深层结构和尾随垃圾也拒绝。这些是接收实现边界，没有修改正式 Schema。
 
@@ -276,3 +272,9 @@ node --env-file=tools/.env.sim.local tools/sim-inputs.mjs --send
 ```
 
 文件已回传并覆盖本机 `C:\Users\leovo\OneDrive\Desktop\BearPi\Hi3861_wifiiot_app_allinone.bin`。源码 19 个公共文件在 Windows/Ubuntu 哈希一致。用户已烧录并确认 B 连接当前 Broker；下一步用 SIM 或真实 A/C 验证 B 的串口 `[INPUT]` 日志。
+
+## C 节点首版的构建记录（2026-11-30）
+
+首版将公共运行循环对 BH1750 的直接调用移入 A/B 节点接口，C 使用 E53_SC2 的 MPU6050。C 每约 10 秒发布真实采集路径的 `telemetry/C`（QoS 0）和 `state/C`（QoS 1），两类消息共用序号，均为 `retain=false`。I²C 故障或角度不可用时，遥测用 `null` 和 `quality.imu=invalid` 表示。
+
+11 月 30 日的记录仅覆盖主机测试和 SDK 编译检查。12 月 7 日已分别烧录 B 和 C，验证 C 的真实 `state/C` 到达 B，以及 B/C 遥测经后端入库。当前构建仍上报 `coverState=UNKNOWN`，盖子标定、开合事件和执行保护待实机验证。 [应用目录与构建步骤](applications/SproutSync/README.md)

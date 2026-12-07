@@ -24,16 +24,25 @@ typedef struct {
 
 /** 使用私有构建配置连接 MQTT 客户端。 */
 int SproutSyncMqttConnect(SproutSyncMqtt *mqtt);
-/**
- * 订阅 B 当前阶段需要观察的 A/C 上报 Topic。
- *
- * B 将消息入队后解析并更新只观察状态；不解析命令，不触发执行器。
- */
+/** 让当前节点注册自己的输入订阅；没有订阅的节点返回 0。 */
 int SproutSyncMqttSubscribeInputs(SproutSyncMqtt *mqtt);
+/** 由 nodes/ 下当前节点实现的订阅扩展。 */
+int SproutSyncNodeSubscribeInputs(SproutSyncMqtt *mqtt);
+/** MQTT 断开时通知节点业务层清理自己的连接状态。 */
+void SproutSyncNodeMqttDisconnected(void);
 /** 连接存在时发送 MQTT DISCONNECT 并关闭 TCP socket。 */
 void SproutSyncMqttDisconnect(SproutSyncMqtt *mqtt);
 /** 在指定毫秒数内处理 Paho keep-alive 流量。 */
 int SproutSyncMqttYield(SproutSyncMqtt *mqtt, int timeout_ms);
+/**
+ * 发布节点编码后的 JSON，固定 retain=false。
+ *
+ * 只允许当前节点自己的 telemetry/state/event Topic，QoS 仅允许 0 或 1。
+ * @param payload 调用期间有效的 NUL 结尾 JSON 字符串，不转移其内存所有权。
+ * @return Paho 返回值；断线、Topic/参数无效或超出缓冲限制时返回 -1。
+ */
+int SproutSyncMqttPublishPayload(SproutSyncMqtt *mqtt, const char *topic,
+    enum QoS qos, const char *payload);
 /**
  * 编码并发布一条遥测信封。
  *

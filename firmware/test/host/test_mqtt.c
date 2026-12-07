@@ -15,7 +15,12 @@
 static char last_log[2048];
 static int HostPrintf(const char *format, ...);
 #define printf HostPrintf
-#include "../../applications/SproutSync/src/sproutsync_mqtt.c"
+#include "../../applications/SproutSync/common/mqtt/sproutsync_mqtt.c"
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+#include "../../applications/SproutSync/nodes/B/sproutsync_node.c"
+#elif defined(SPROUTSYNC_NODE_PROFILE_A)
+#include "../../applications/SproutSync/nodes/A/sproutsync_node.c"
+#endif
 #undef printf
 
 static int subscribe_count;
@@ -27,6 +32,15 @@ static const char *requested_topics[3];
 static messageHandler registered_handler;
 static int disconnect_count;
 static int network_disconnect_count;
+static int allow_publish, publish_count, publish_rc;
+
+int SproutSyncInputsStart(void) { return 0; }
+int SproutSyncBh1750Init(void) { return 0; }
+int SproutSyncBh1750Read(float *lux)
+{
+    if (lux != NULL) *lux = 12.5f;
+    return 0;
+}
 
 #if defined(SPROUTSYNC_NODE_PROFILE_B)
 /* 替身只验证回调转发边界；生产队列的并发与深拷贝由队列专项测试验证。 */
@@ -125,7 +139,38 @@ char *cJSON_PrintUnformatted(const cJSON *object)
 void cJSON_free(void *object) {(void)object; assert(!"Unexpected JSON encoding call");}
 void cJSON_Delete(cJSON *object) {(void)object; assert(!"Unexpected JSON encoding call");}
 int MQTTPublish(MQTTClient *client, const char *topic, MQTTMessage *message)
-{(void)client; (void)topic; (void)message; assert(!"Unexpected publish call"); return -1;}
+{
+    (void)client; (void)topic;
+    assert(allow_publish && message->retained == 0 && message->dup == 0);
+    assert(message->payloadlen > 0U && message->payloadlen <= 768U);
+    ++publish_count;
+    return publish_rc;
+}
+
+static void TestPublishBoundary(void)
+{
+    SproutSyncMqtt mqtt = {0};
+    char oversized[770];
+    memset(oversized, 'X', sizeof(oversized)); oversized[769] = '\0';
+    mqtt.connected = 1;
+    allow_publish = 1;
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == 0);
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/state/" SPROUTSYNC_NODE_ID, QOS1, "{}") == 0);
+    assert(publish_count == 2);
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/command/B", QOS1, "{}") == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/state/C", QOS1, "{}") == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS1, "{}") == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS2, "{}") == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, oversized) == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "") == -1);
+    assert(publish_count == 2);
+    publish_rc = -7;
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == -7);
+    mqtt.connected = 0;
+    assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == -1);
+    assert(publish_count == 3);
+    allow_publish = 0;
+}
 
 #if defined(SPROUTSYNC_NODE_PROFILE_B)
 static void ResetSubscriptions(void)
@@ -295,6 +340,7 @@ static void TestDisconnectInvalidates(void)
 
 int main(void)
 {
+    TestPublishBoundary();
 #if defined(SPROUTSYNC_NODE_PROFILE_B)
     assert(strcmp(SPROUTSYNC_NODE_ID, "B") == 0);
     assert(strcmp(SPROUTSYNC_DATA_FIELD, "feedbackLux") == 0);

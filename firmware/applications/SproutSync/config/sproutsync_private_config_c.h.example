@@ -1,0 +1,42 @@
+/**
+ * @file sproutsync_private_config_c.h.example
+ * @brief C 节点的本地配置模板；只有占位值，可以提交 Git。
+ *
+ * 在 Ubuntu config/ 下复制为 sproutsync_private_config_c.h 并填写。
+ * 构建入口使用 sproutsync_private_config.h；正式编译时再选择 C 配置，
+ * 保留原 B 配置。真实配置文件和带凭据的 bin 均不得提交 Git。
+ */
+#ifndef SPROUTSYNC_PRIVATE_CONFIG_H
+#define SPROUTSYNC_PRIVATE_CONFIG_H
+
+/** C 使用 E53_SC2/MPU6050；不要同时定义 A/B profile。 */
+#define SPROUTSYNC_NODE_PROFILE_C 1
+
+/** 手机热点或可信 Wi-Fi 名称，需使用开发板支持的 2.4 GHz 网络。 */
+#define SPROUTSYNC_WIFI_SSID "CHANGE_ME_WIFI_SSID"
+/** 上面 Wi-Fi 的密码，与 MQTT 账号密码是两回事。 */
+#define SPROUTSYNC_WIFI_PASSWORD "CHANGE_ME_WIFI_PASSWORD"
+
+/** 运行 Mosquitto 的 Windows 在同一网络中的 IPv4；不是热点网关或板子 IP。 */
+#define SPROUTSYNC_BROKER_HOST "CHANGE_ME_BROKER_HOST"
+#define SPROUTSYNC_BROKER_PORT 1883
+
+/** 登录 Broker 的 C 账号，必须已存在于 Mosquitto 的认证配置中。 */
+#define SPROUTSYNC_MQTT_USERNAME "C"
+#define SPROUTSYNC_MQTT_PASSWORD "CHANGE_ME_C_MQTT_PASSWORD"
+/** MQTT 连接标识，必须与同时在线的 A/B/SERVER 不同。 */
+#define SPROUTSYNC_MQTT_CLIENT_ID "sproutsync-C"
+
+/**
+ * 盖子状态检测默认关闭。C 固定到盖子并完成实测后，再复制这些宏到私有配置。
+ * 角度范围必须来自关闭、打开和半开姿态记录，不能直接套用示例角度。
+ */
+#define SPROUTSYNC_COVER_STATE_ENABLED 0
+#define SPROUTSYNC_COVER_AXIS 0 /* 0 = pitch，1 = roll */
+#define SPROUTSYNC_COVER_CLOSED_MIN_DEG 0.0f
+#define SPROUTSYNC_COVER_CLOSED_MAX_DEG 0.0f
+#define SPROUTSYNC_COVER_OPEN_MIN_DEG 0.0f
+#define SPROUTSYNC_COVER_OPEN_MAX_DEG 0.0f
+#define SPROUTSYNC_COVER_STABLE_SAMPLES 3U
+
+#endif

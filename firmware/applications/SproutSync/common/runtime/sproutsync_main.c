@@ -1,9 +1,9 @@
 /**
  * @file sproutsync_main.c
- * @brief A/B 编译角色共用的 BH1750 遥测任务。
+ * @brief A/B/C 共用的启动、网络重连和周期调度。
  *
- * 本任务发布当前角色的 BH1750 遥测；B 同时启动独立的 A/C 输入观察任务。
- * 当前不订阅 command，也不控制执行器。
+ * 传感器初始化、采集和消息类型由 nodes/ 下的当前节点决定。本文件不直接
+ * 依赖 BH1750/MPU6050，不订阅 command，也不控制执行器。
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -12,12 +12,11 @@
 #include "cmsis_os2.h"
 #include "ohos_init.h"
 
-#include "sproutsync_bh1750.h"
 #include "sproutsync_boot.h"
 #include "sproutsync_mqtt.h"
 #include "sproutsync_protocol.h"
 #include "sproutsync_wifi.h"
-#include "sproutsync_inputs.h"
+#include "sproutsync_node_hooks.h"
 
 #define SPROUTSYNC_TELEMETRY_PERIOD_MS 10000ULL
 #define SPROUTSYNC_MQTT_YIELD_MAX_MS 100
@@ -107,25 +106,21 @@ static void SproutSyncTask(void *argument)
         return;
     }
     printf("[SproutSync][BOOT] node=%s bootId=%s\r\n", SPROUTSYNC_NODE_ID, boot_id);
-#if defined(SPROUTSYNC_NODE_PROFILE_B)
-    if (SproutSyncInputsStart() != 0) {
-        printf("[SproutSync][BOOT] input queue/task failed; stopping\r\n");
+    if (SproutSyncNodeStart() != 0) {
+        printf("[SproutSync][BOOT] node task failed; stopping\r\n");
         return;
     }
-#endif
 
     if (SproutSyncWifiConnect() != 0) {
         printf("[SproutSync][BOOT] Wi-Fi failed; stopping\r\n");
         return;
     }
-    if (SproutSyncBh1750Init() != 0) {
-        printf("[SproutSync][BOOT] BH1750 init failed; stopping\r\n");
+    if (SproutSyncNodeHardwareInit() != 0) {
+        printf("[SproutSync][BOOT] node hardware init failed; stopping\r\n");
         return;
     }
 
     for (;;) {
-        float lux = 0.0f;
-        int lux_valid;
         int rc;
 
         if (!mqtt.connected) {
@@ -140,14 +135,7 @@ static void SproutSyncTask(void *argument)
             next_sample_ms = UptimeMs();
         }
 
-        lux_valid = (SproutSyncBh1750Read(&lux) == 0);
-        rc = SproutSyncMqttPublishTelemetry(
-            &mqtt,
-            boot_id,
-            seq++,
-            UptimeMs(),
-            lux_valid,
-            lux);
+        rc = SproutSyncNodePublishCycle(&mqtt, boot_id, &seq, UptimeMs());
         if (rc != 0) {
             SproutSyncMqttDisconnect(&mqtt);
             osDelay(MillisecondsToTicks(5000));

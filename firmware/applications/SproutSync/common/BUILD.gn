@@ -1,14 +1,19 @@
 static_library("sproutsync_app") {
     # 保持 SproutSync 应用入口独立，不直接复用 SDK 的示例目标。
     sources = [
-        "sproutsync_main.c",
-        "sproutsync_boot.c",
-        "sproutsync_wifi.c",
-        "sproutsync_bh1750.c",
-        "sproutsync_mqtt.c",
-        "sproutsync_input_protocol.c",
-        "sproutsync_input_state.c",
-        "sproutsync_inputs.c",
+        "runtime/sproutsync_main.c",
+        "../nodes/A/sproutsync_node.c",
+        "../nodes/B/sproutsync_node.c",
+        "../nodes/C/sproutsync_node.c",
+        "../nodes/C/sproutsync_cover_state.c",
+        "identity/sproutsync_boot.c",
+        "wifi/sproutsync_wifi.c",
+        "../boards/e53_sc1/sproutsync_bh1750.c",
+        "../boards/e53_sc2/sproutsync_mpu6050.c",
+        "mqtt/sproutsync_mqtt.c",
+        "../nodes/B/sproutsync_input_protocol.c",
+        "../nodes/B/sproutsync_input_state.c",
+        "../nodes/B/sproutsync_inputs.c",
     ]
 
     include_dirs = [
@@ -22,8 +27,17 @@ static_library("sproutsync_app") {
         "//third_party/paho_mqtt/MQTTPacket/src",
         "//third_party/paho_mqtt/MQTTClient-C/src",
         "//third_party/paho_mqtt/MQTTClient-C/src/liteOS",
-        "../include",
-        ".",
+        "protocol",
+        "mqtt",
+        "wifi",
+        "identity",
+        "runtime",
+        "../boards/e53_sc1",
+        "../boards/e53_sc2",
+        "../nodes/A",
+        "../nodes/B",
+        "../nodes/C",
+        "../config",
     ]
 
     deps = [

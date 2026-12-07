@@ -10,7 +10,7 @@ param([string]$Compiler = 'gcc', [string]$CjsonDirectory = '')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $application = Join-Path $projectRoot 'firmware/applications/SproutSync'
-$privateConfig = Join-Path $application 'src/sproutsync_private_config.h'
+$privateConfig = Join-Path $application 'config/sproutsync_private_config.h'
 if (Test-Path -LiteralPath $privateConfig) {
     throw '生产源码旁存在真实私有配置。主机测试必须使用测试替身，请在无真实私有配置的检出目录运行。'
 }
@@ -27,8 +27,18 @@ try {
     $env:TMP = $outputDirectory
     $common = @(
         '-std=c99', '-Wall', '-Wextra', '-Werror', '-ffunction-sections', '-fdata-sections',
-        "-I$(Join-Path $PSScriptRoot 'include')", "-I$(Join-Path $application 'include')",
-        "-I$(Join-Path $application 'src')"
+        "-I$(Join-Path $PSScriptRoot 'include')",
+        "-I$(Join-Path $application 'common/protocol')",
+        "-I$(Join-Path $application 'common/mqtt')",
+        "-I$(Join-Path $application 'common/wifi')",
+        "-I$(Join-Path $application 'common/identity')",
+        "-I$(Join-Path $application 'common/runtime')",
+        "-I$(Join-Path $application 'boards/e53_sc1')",
+        "-I$(Join-Path $application 'boards/e53_sc2')",
+        "-I$(Join-Path $application 'nodes/A')",
+        "-I$(Join-Path $application 'nodes/B')",
+        "-I$(Join-Path $application 'nodes/C')",
+        "-I$(Join-Path $application 'config')"
     )
     foreach ($profile in @('A', 'B')) {
         $define = "-DSPROUTSYNC_NODE_PROFILE_$profile"
@@ -37,7 +47,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "$profile 角色主机测试编译失败。" }
         & $executable
         if ($LASTEXITCODE -ne 0) { throw "$profile 角色主机测试执行失败。" }
-        & $compilerCommand.Source @common $define '-fsyntax-only' (Join-Path $application 'src/sproutsync_main.c')
+        & $compilerCommand.Source @common $define '-fsyntax-only' (Join-Path $application 'common/runtime/sproutsync_main.c')
         if ($LASTEXITCODE -ne 0) { throw "$profile 角色应用入口语法检查失败。" }
         $bootExecutable = Join-Path $outputDirectory "boot-$profile.exe"
         & $compilerCommand.Source @common $define (Join-Path $PSScriptRoot 'test_boot.c') '-Wl,--gc-sections' '-o' $bootExecutable
@@ -52,21 +62,31 @@ try {
     & $timingExecutable
     if ($LASTEXITCODE -ne 0) { throw '采样时序主机测试执行失败。' }
 
-    # 未实现 C 硬件时必须明确阻止构建；同时禁止没有角色或多个角色的配置。
+    $coverExecutable = Join-Path $outputDirectory 'cover-state.exe'
+    & $compilerCommand.Source @common (Join-Path $PSScriptRoot 'test_cover_state.c') '-lm' '-o' $coverExecutable
+    if ($LASTEXITCODE -ne 0) { throw 'C 盖子状态机主机测试编译失败。' }
+    & $coverExecutable
+    if ($LASTEXITCODE -ne 0) { throw 'C 盖子状态机主机测试执行失败。' }
+
+    # C 角色现在允许通过公共运行入口进行语法检查；硬件驱动和编码另有主机测试。
+    $cDiagnostics = & $compilerCommand.Source @common '-DSPROUTSYNC_NODE_PROFILE_C' '-fsyntax-only' (Join-Path $application 'common/runtime/sproutsync_main.c') 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "C 角色应用入口语法检查失败：$cDiagnostics" }
+    Write-Output 'PASS: C 角色公共运行入口语法检查。'
+
+    # 同时禁止没有角色或多个角色的配置。
     $invalidProfiles = @(
-        @('-DSPROUTSYNC_NODE_PROFILE_C'),
         @('-DSPROUTSYNC_NODE_PROFILE_A', '-DSPROUTSYNC_NODE_PROFILE_B'),
         @()
     )
     foreach ($profileArguments in $invalidProfiles) {
-        $diagnostics = & $compilerCommand.Source @common @profileArguments '-fsyntax-only' (Join-Path $application 'src/sproutsync_main.c') 2>&1
+        $diagnostics = & $compilerCommand.Source @common @profileArguments '-fsyntax-only' (Join-Path $application 'common/runtime/sproutsync_main.c') 2>&1
         if ($LASTEXITCODE -eq 0) { throw "无效角色配置意外通过：$profileArguments" }
         if (($diagnostics -join "`n") -notmatch '#error') { throw "无效角色失败原因与预期不同：$diagnostics" }
     }
-    Write-Output 'PASS: C / 多角色 / 缺少角色 均被编译期约束阻止。'
+    Write-Output 'PASS: 多角色 / 缺少角色 均被编译期约束阻止。'
     foreach ($case in @('test_input_state', 'test_input_queue')) {
         $executable = Join-Path $outputDirectory "$case.exe"
-        & $compilerCommand.Source @common (Join-Path $PSScriptRoot "$case.c") (Join-Path $application 'src/sproutsync_input_state.c') '-o' $executable
+        & $compilerCommand.Source @common (Join-Path $PSScriptRoot "$case.c") (Join-Path $application 'nodes/B/sproutsync_input_state.c') '-o' $executable
         if ($LASTEXITCODE -ne 0) { throw "$case 编译失败。" }
         & $executable
         if ($LASTEXITCODE -ne 0) { throw "$case 执行失败。" }
@@ -77,12 +97,43 @@ try {
             if (-not (Test-Path -LiteralPath (Join-Path $CjsonDirectory $name))) { throw "缺少 $name" }
         }
         $executable = Join-Path $outputDirectory 'input-protocol.exe'
-        & $compilerCommand.Source "-I$CjsonDirectory" @common (Join-Path $PSScriptRoot 'test_input_protocol.c') (Join-Path $application 'src/sproutsync_input_protocol.c') (Join-Path $CjsonDirectory 'cJSON.c') '-o' $executable
+        & $compilerCommand.Source "-I$CjsonDirectory" @common (Join-Path $PSScriptRoot 'test_input_protocol.c') (Join-Path $application 'nodes/B/sproutsync_input_protocol.c') (Join-Path $CjsonDirectory 'cJSON.c') '-o' $executable
         if ($LASTEXITCODE -ne 0) { throw '真实 cJSON 接收解析器编译失败。' }
         & node (Join-Path $PSScriptRoot 'input-protocol-cases.mjs') --executable $executable --output-directory $outputDirectory
         if ($LASTEXITCODE -ne 0) { throw 'C99 与 Ajv 接收样例对照失败。' }
-        & $compilerCommand.Source "-I$CjsonDirectory" @common '-fsyntax-only' (Join-Path $application 'src/sproutsync_inputs.c')
+        & $compilerCommand.Source "-I$CjsonDirectory" @common '-fsyntax-only' (Join-Path $application 'nodes/B/sproutsync_inputs.c')
         if ($LASTEXITCODE -ne 0) { throw '接收工作任务语法检查失败。' }
+
+        $cExecutable = Join-Path $outputDirectory 'node-c.exe'
+        & $compilerCommand.Source "-I$CjsonDirectory" @common '-DSPROUTSYNC_NODE_PROFILE_C' (Join-Path $PSScriptRoot 'test_c_node.c') (Join-Path $application 'nodes/C/sproutsync_cover_state.c') (Join-Path $CjsonDirectory 'cJSON.c') '-o' $cExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 节点主机编码测试编译失败。' }
+        & $cExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 节点主机编码测试执行失败。' }
+        & node (Join-Path $PSScriptRoot 'c-node-contract.mjs') $cExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 节点输出与 Ajv 契约对照失败。' }
+        $cEventExecutable = Join-Path $outputDirectory 'node-c-event.exe'
+        $coverDefines = @(
+            '-DSPROUTSYNC_NODE_PROFILE_C',
+            '-DSPROUTSYNC_COVER_STATE_ENABLED=1',
+            '-DSPROUTSYNC_COVER_CLOSED_MIN_DEG=-5.0f',
+            '-DSPROUTSYNC_COVER_CLOSED_MAX_DEG=5.0f',
+            '-DSPROUTSYNC_COVER_OPEN_MIN_DEG=70.0f',
+            '-DSPROUTSYNC_COVER_OPEN_MAX_DEG=110.0f',
+            '-DSPROUTSYNC_COVER_STABLE_SAMPLES=3'
+        )
+        & $compilerCommand.Source "-I$CjsonDirectory" @common @coverDefines (Join-Path $PSScriptRoot 'test_c_event_node.c') (Join-Path $application 'nodes/C/sproutsync_cover_state.c') (Join-Path $CjsonDirectory 'cJSON.c') '-o' $cEventExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 状态事件主机测试编译失败。' }
+        & $cEventExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 状态事件主机测试执行失败。' }
+        & node (Join-Path $PSScriptRoot 'c-event-node-contract.mjs') $cEventExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'C 状态事件输出与 Ajv 契约对照失败。' }
+        $sdkDirectory = Split-Path -Parent (Split-Path -Parent $CjsonDirectory)
+        $hardwareHeaders = Join-Path $sdkDirectory 'base/iot_hardware/interfaces/kits/wifiiot_lite'
+        $mpuExecutable = Join-Path $outputDirectory 'mpu6050.exe'
+        & $compilerCommand.Source @common "-I$hardwareHeaders" (Join-Path $PSScriptRoot 'test_mpu6050.c') '-lm' '-o' $mpuExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'MPU6050 驱动主机测试编译失败。' }
+        & $mpuExecutable
+        if ($LASTEXITCODE -ne 0) { throw 'MPU6050 驱动主机测试执行失败。' }
     } else {
         Write-Output 'SKIP: 未指定 -CjsonDirectory，未验证真实 JSON 解析；不能据此报告全部接收测试通过。'
     }
