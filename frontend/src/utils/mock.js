@@ -60,7 +60,7 @@ export const RAW_DATA = [
 	{ label: '空气湿度', value: '—', quality: 'not_installed' }
 ]
 
-/** 基础 mock 数据对象 */
+/** 基础 mock 数据对象（字段名对齐 02 文档 3.3 / 4.1 的契约命名） */
 export const MOCK = {
 	plant: {
 		name: '小绿',
@@ -70,17 +70,32 @@ export const MOCK = {
 		daysTogether: 12
 	},
 	sensor: {
+		// ===== A 环境感知节点（telemetry/A） =====
 		lux: 6120,
-		luxStatus: 'ok',
-		soil: 45,
-		soilStatus: 'ok',
-		temperature: null,
-		humidity: null,
-		coverState: 'CLOSED',
-		lastUpdated: '刚刚'
+		soilRaw: 2150,
+		soilMoisturePct: 45,
+		temperatureC: null,
+		humidityPct: null,
+
+		// ===== B 执行与安全节点（state/B）=====
+		feedbackLux: null,
+		safetyMode: 'NORMAL',   // INIT / NORMAL / MAINT / FAULT
+		pumpMode: 'IDLE',       // IDLE / RUNNING / COOLDOWN
+		lightOn: false,
+
+		// ===== C 舱体维护节点（state/C）=====
+		coverState: 'CLOSED',   // OPEN / CLOSED / UNKNOWN
+		pitchDeg: 1.2,
+
+		// ===== 字段质量（文档 3.3：ok/stale/invalid/not_installed/calibrating）=====
+		quality: { lux: 'ok', soil: 'ok', air: 'not_installed', imu: 'ok' },
+
+		// ===== 元信息（接后端后由服务端 receivedAt 填充）=====
+		source: 'SIM',
+		lastUpdatedAt: null
 	},
 	state: 'happy',
-	waterButton: { enabled: true, reason: '' },
+	waterButton: { enabled: true, reasonCode: null, reason: '' },
 	diary: DIARY,
 	moodSeries: MOOD_SERIES,
 	rawData: RAW_DATA,

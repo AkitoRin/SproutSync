@@ -114,16 +114,80 @@ frontend/
 │   │   ├── diary-item/      # 日记条目
 │   │   └── data-panel/      # 折叠原始数据
 │   ├── utils/
-│   │   ├── mock.js          # 单一数据源（接后端只改这里）
-│   │   ├── state.js         # 状态派生 + 浇水状态机 + 成长阶段
+│   │   ├── mock.js          # 本地 mock 数据源（字段名已对齐 02 契约）
+│   │   ├── state.js         # 三维设备状态 + 情绪派生 + 浇水裁决 + UI 状态机
 │   │   ├── format.js        # 展示层格式化
 │   │   ├── motion.js        # 动效降级开关
 │   │   └── weather.js       # 天气接口层（当前 mock）
+│   ├── api/                 # 后端接入层
+│   │   ├── contract.js      # 契约：信封解析、Topic、字段映射、命令/回执枚举
+│   │   └── client.js        # 网络：REST 快照 + WebSocket 实时 + 命令生命周期
 │   └── static/              # 图片与 SVG（原 assets）
 └── dist/                    # 编译产物（git 忽略）
     ├── dev/mp-weixin/       # ← 开发模式产物，微信开发者工具打开这个
     └── build/mp-weixin/     # ← 生产构建产物，上传用
 ```
+
+## 接口契约对齐（《02 系统架构设计 v0.6》）
+
+前端数据层严格按 02 文档第 3、4 章实现，**分层如下，不可混用**：
+
+| 层 | 位置 | 职责 |
+|---|---|---|
+| 契约常量与解析 | `api/contract.js` | Topic、信封校验、字段映射、命令/回执枚举 |
+| 网络接入 | `api/client.js` | REST 快照、实时通道、命令生命周期 |
+| 设备状态派生 | `utils/state.js` 的 `deriveDeviceState` | B 三维状态 + C 舱盖状态 |
+| 植物情绪 | `utils/state.js` 的 `derivePlantState` | P1 数字植物，**由设备状态派生，不替代它** |
+| UI 交互态 | `utils/state.js` 的 `WATER_FSM` | 前端按钮流程，**不是**业务回执 |
+| 业务回执 | `api/contract.js` 的 `ACK_STATUS` | B 的 accepted/rejected/running/completed/failed |
+
+### 字段命名（与文档一致）
+
+```js
+sensor = {
+  // A 遥测
+  lux, soilRaw, soilMoisturePct, temperatureC, humidityPct,
+  // B 状态
+  feedbackLux, safetyMode, pumpMode, lightOn,
+  // C 状态
+  coverState, pitchDeg,
+  // 质量对象（ok/stale/invalid/not_installed/calibrating）
+  quality: { lux, soil, air, imu },
+  // 元信息
+  source, lastUpdatedAt
+}
+```
+
+### 两条安全约定（务必守住）
+
+1. **`coverState === 'UNKNOWN'` 一律按保守侧处理**：情绪降级为维护态、浇水按钮禁用（`REJECTED_UNKNOWN_COVER`）。文档明确「未知不能当成合盖」，代码里任何"缺失即默认 CLOSED"的写法都是错的。
+2. **无 ack 不等于未执行**：命令超时只能标记 `timeout`/`unknown`，UI 措辞不得断言水泵没工作。
+
+### 平台差异：SSE → WebSocket
+
+02 文档 3.5 写的是「REST + SSE」，但**微信小程序没有 EventSource**，SSE 无法直接消费。因此 `api/client.js` 的实时通道改用 WebSocket：
+
+```js
+// 有 WS 时
+createApiClient({ useMock: false, wsUrl: 'ws://<host>:3000/events' })
+
+// 后端只提供 SSE 时，降级为轮询
+createApiClient({ useMock: false, wsUrl: '', fallbackPolling: true, pollIntervalMs: 5000 })
+```
+
+### 当前接入状态
+
+`DEFAULT_CONFIG.useMock = true` —— 不发起任何网络请求，直接读本地 mock，页面照常运行。接后端时只需：
+
+```js
+createApiClient({
+  useMock: false,
+  baseUrl: 'http://<后端地址>:3000',
+  wsUrl: 'ws://<后端地址>:3000/events'
+})
+```
+
+页面代码无需改动。
 
 ## 迁移映射（原生小程序 → uni-app）
 

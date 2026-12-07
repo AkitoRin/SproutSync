@@ -75,13 +75,30 @@ import * as weather from '@/utils/weather.js'
 
 const STORAGE_KEY = 'sproutsync_debug_override'
 
-/** 每个演示态对应的传感器覆盖（切状态即同步模拟） */
+/** 每个演示态对应的传感器覆盖（字段名与 02 文档契约一致）
+ * 情绪不再靠 luxStatus/soilStatus 这类抽象标记，而由 quality + 实际数值派生
+ */
 const PRESETS = {
-	happy: { soilStatus: 'ok', soil: 45, luxStatus: 'ok', lux: 6120, coverState: 'CLOSED', manualState: '' },
-	thirsty: { soilStatus: 'dry', soil: 18, luxStatus: 'ok', lux: 6120, coverState: 'CLOSED', manualState: '' },
-	lowLight: { soilStatus: 'ok', soil: 45, luxStatus: 'low', lux: 320, coverState: 'CLOSED', manualState: '' },
-	sleeping: { soilStatus: 'ok', soil: 45, luxStatus: 'ok', lux: 6120, coverState: 'CLOSED', manualState: 'sleeping' },
-	maint: { soilStatus: 'ok', soil: 45, luxStatus: 'ok', lux: 6120, coverState: 'OPEN', manualState: '' }
+	happy: {
+		quality: { lux: 'ok', soil: 'ok' }, soilMoisturePct: 45, lux: 6120,
+		coverState: 'CLOSED', safetyMode: 'NORMAL', pumpMode: 'IDLE', manualState: ''
+	},
+	thirsty: {
+		quality: { lux: 'ok', soil: 'ok' }, soilMoisturePct: 18, lux: 6120,
+		coverState: 'CLOSED', safetyMode: 'NORMAL', pumpMode: 'IDLE', manualState: ''
+	},
+	lowLight: {
+		quality: { lux: 'ok', soil: 'ok' }, soilMoisturePct: 45, lux: 320,
+		coverState: 'CLOSED', safetyMode: 'NORMAL', pumpMode: 'IDLE', manualState: ''
+	},
+	sleeping: {
+		quality: { lux: 'ok', soil: 'ok' }, soilMoisturePct: 45, lux: 6120,
+		coverState: 'CLOSED', safetyMode: 'NORMAL', pumpMode: 'IDLE', manualState: 'sleeping'
+	},
+	maint: {
+		quality: { lux: 'ok', soil: 'ok' }, soilMoisturePct: 45, lux: 6120,
+		coverState: 'OPEN', safetyMode: 'NORMAL', pumpMode: 'IDLE', manualState: ''
+	}
 }
 
 const STATE_LIST = [
@@ -175,11 +192,15 @@ export default {
 
 			const data = mock.getSnapshot(override)
 			const derived = state.derivePlantState(data.sensor, override.manualState)
-			const btn = state.deriveWaterButton(derived, data.sensor.soilStatus)
+			// 参数顺序：先传感器快照，再情绪
+			const btn = state.deriveWaterButton(data.sensor, derived)
+			const q = data.sensor.quality || {}
 			const sensorRows = [
-				{ label: '光照', value: format.num(data.sensor.lux) + ' lx', status: data.sensor.luxStatus },
-				{ label: '土壤', value: format.num(data.sensor.soil) + ' %', status: data.sensor.soilStatus },
+				{ label: '光照', value: format.num(data.sensor.lux) + ' lx', status: q.lux },
+				{ label: '土壤', value: format.num(data.sensor.soilMoisturePct) + ' %', status: q.soil },
 				{ label: '舱盖', value: data.sensor.coverState, status: '—' },
+				{ label: '安全态', value: data.sensor.safetyMode, status: '—' },
+				{ label: '泵状态', value: data.sensor.pumpMode, status: '—' },
 				{ label: '温度', value: '—', status: 'not_installed' },
 				{ label: '湿度', value: '—', status: 'not_installed' }
 			].map((r) => Object.assign({}, r, { qualityText: format.qualityLabel(r.status) }))
@@ -200,25 +221,32 @@ export default {
 			uni.showToast({ title: '已切换到：' + hit.label, icon: 'none' })
 		},
 
-		/** 手动改土壤状态（验证按钮禁用） */
+		/** 轮换土壤湿度：正常 45% → 干燥 15% → 过湿 80%
+		 * 用真实数值驱动质量与状态派生，不再使用抽象的 soilStatus 标记
+		 */
 		onCycleSoil() {
-			const order = ['ok', 'dry', 'wet']
+			const STEPS = [45, 15, 80]
 			const cur = uni.getStorageSync(STORAGE_KEY) || PRESETS.happy
-			const next = order[(order.indexOf(cur.soilStatus) + 1) % order.length]
-			const override = Object.assign({}, cur, {
-				soilStatus: next,
-				soil: next === 'wet' ? 80 : next === 'dry' ? 15 : 45
-			})
+			const curPct = cur.soilMoisturePct == null ? 45 : cur.soilMoisturePct
+
+			// 先归类到最接近的一档，再取下一档
+			let idx = 0
+			if (curPct < 30) idx = 1
+			else if (curPct >= 70) idx = 2
+			const nextPct = STEPS[(idx + 1) % STEPS.length]
+
+			const override = Object.assign({}, cur, { soilMoisturePct: nextPct })
 			const stateKey = this.current
 			if (stateKey !== 'sleeping') {
 				const preset = Object.assign({}, PRESETS[stateKey], {
-					soilStatus: override.soilStatus,
-					soil: override.soil,
+					soilMoisturePct: nextPct,
 					manualState: ''
 				})
 				override.coverState = preset.coverState
-				override.luxStatus = preset.luxStatus
 				override.lux = preset.lux
+				override.quality = preset.quality
+				override.safetyMode = preset.safetyMode
+				override.pumpMode = preset.pumpMode
 				override.manualState = preset.manualState
 			}
 			this.apply({ stateKey: stateKey, override: override })

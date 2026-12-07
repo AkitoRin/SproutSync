@@ -106,9 +106,9 @@ export default {
 			bubbleText: '',
 			anim: 'none',
 			daysText: '',
-			// 浇水状态机
+			// 浇水状态机（前端 UI 交互态）
 			waterPhase: state.WATER_FSM.IDLE,
-			waterBtn: { enabled: true, reason: '' },
+			waterBtn: { enabled: true, reasonCode: null, reason: '' },
 			// 调试
 			debugEnabled: false,
 			manualState: '',
@@ -211,7 +211,8 @@ export default {
 			})
 			const data = mock.getSnapshot(sensorOnly)
 			const stateKey = state.derivePlantState(data.sensor, this.manualState)
-			const btn = state.deriveWaterButton(stateKey, data.sensor.soilStatus)
+			// 参数顺序：先传感器快照，再情绪（用于休眠判断）
+			const btn = state.deriveWaterButton(data.sensor, stateKey)
 			const pres = state.getPresentation(stateKey)
 
 			this.plant = data.plant
@@ -269,7 +270,7 @@ export default {
 		onDialogTap() {},
 
 		/** 确认：CONFIRMING → WAITING(2s) → DONE(1.5s) → IDLE
-		 *  DONE 副作用：soilStatus 置 wet，重派生状态与按钮 */
+		 *  DONE 副作用：土壤湿度上升 + 泵进入冷却期，重派生状态与按钮 */
 		onWaterConfirm() {
 			if (!state.canTransition(this.waterPhase, state.WATER_FSM.WAITING)) return
 			this.waterPhase = state.WATER_FSM.WAITING
@@ -277,10 +278,11 @@ export default {
 			this.bubbleText = '咕噜咕噜…'
 
 			this.later(() => {
-				// 模拟浇水写入前端状态；不发送任何真实命令
+				// 模拟浇水写入前端状态（不发送任何真实命令）
+				// 按契约：土壤湿度上升 + 泵进入冷却期，避免再次立即启动
 				this.sensorOverride = Object.assign({}, this.sensorOverride, {
-					soilStatus: 'wet',
-					soil: 78
+					soilMoisturePct: 78,
+					pumpMode: 'COOLDOWN'
 				})
 				this.applySnapshot()
 				this.waterPhase = state.WATER_FSM.DONE
