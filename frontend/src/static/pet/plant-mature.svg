@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="360" viewBox="0 0 240 360" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="mature-title">
+  <title id="mature-title">戴小花草帽的成熟期盆栽</title>
+  <defs>
+    <linearGradient id="mature-core" x1="12%" y1="0%" x2="87%" y2="100%">
+      <stop stop-color="#e2f2af"/><stop offset="1" stop-color="#8dc598"/>
+    </linearGradient>
+    <linearGradient id="mature-hat" x1="10%" y1="0%" x2="80%" y2="100%">
+      <stop stop-color="#fff0b2"/><stop offset="1" stop-color="#f4c77c"/>
+    </linearGradient>
+  </defs>
+
+  <g stroke="#528169" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 轮廓由圆头叶片构成，低处的叶子像摊开的两只小手。 -->
+    <path d="M112 145 C94 134 84 111 89 94 C94 79 108 80 117 93 C125 106 124 129 112 145 Z" fill="#d2eaa5"/>
+    <path d="M98 171 C77 174 52 158 46 140 C40 126 49 117 63 120 C83 124 101 148 98 171 Z" fill="#b3dfad"/>
+    <path d="M145 168 C143 147 159 123 179 117 C193 112 203 121 197 136 C190 156 164 171 145 168 Z" fill="#b9dfaa"/>
+    <path d="M87 216 C69 220 46 211 38 195 C31 183 38 174 51 176 C70 178 86 195 87 216 Z" fill="#8fc8a6"/>
+    <path d="M155 211 C157 190 174 174 192 173 C205 172 211 182 203 194 C193 209 171 217 155 211 Z" fill="#94cba7"/>
+    <path d="M54 129 Q66 129 76 139 M97 98 Q99 91 104 94 M178 128 Q185 124 190 125 M45 185 Q51 184 56 187 M185 183 Q192 180 197 181" fill="none" stroke="#f3f7d1" stroke-width="3"/>
+    <path d="M90 164 Q78 148 61 141 M153 159 Q165 143 182 136 M81 212 Q65 198 49 193 M162 208 Q178 195 193 190" fill="none" stroke="#73a981" stroke-width="2.1"/>
+
+    <path d="M98 286 C97 268 76 233 76 191 C76 151 89 129 120 129 C150 129 166 154 166 191 C166 231 142 272 142 286 C131 291 109 291 98 286 Z" fill="url(#mature-core)"/>
+    <path d="M77 207 C94 234 145 238 164 207 C159 243 142 272 142 286 C131 291 109 291 98 286 C97 268 81 239 77 207 Z" fill="#71b38b" opacity=".37" stroke="none"/>
+    <path d="M85 173 Q88 153 99 144 M104 141 l4 -1" fill="none" stroke="#f7fad4"/>
+
+    <path d="M99 258 C81 262 58 253 48 237 C40 224 46 213 60 216 C80 219 96 236 99 258 Z" fill="#b0dfae"/>
+    <path d="M143 255 C144 233 160 218 176 214 C189 211 196 221 189 233 C178 250 159 259 143 255 Z" fill="#c7e5a8"/>
+    <path d="M53 225 Q60 221 69 226 M169 225 Q177 220 182 222" fill="none" stroke="#f3f7d1" stroke-width="3"/>
+    <path d="M92 253 Q78 242 58 235 M149 250 Q164 240 179 234" fill="none" stroke="#76ad80" stroke-width="2.1"/>
+  </g>
+
+  <!-- 歪戴的宽檐草帽，帽带与陶盆呼应。 -->
+  <g transform="translate(133 133) scale(-1 1) rotate(-13)" stroke="#a0714d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="0" cy="4" rx="42" ry="12" fill="#efb974"/>
+    <ellipse rx="42" ry="11" fill="url(#mature-hat)"/>
+    <path d="M-23 -1 C-23 -11 -20 -24 -13 -28 C-7 -32 6 -32 13 -28 C20 -24 23 -11 23 -1 Q0 7 -23 -1 Z" fill="url(#mature-hat)"/>
+    <path d="M-22 -7 Q0 0 22 -7 L23 -1 Q0 7 -23 -1 Z" fill="#ed9d8d" stroke="#b37662" stroke-width="1.8"/>
+    <path d="M-16 -18 Q-13 -25 -5 -25 M-34 2 Q-30 5 -25 5" fill="none" stroke="#fff3ca" stroke-width="2.4"/>
+    <g transform="translate(15 -7)">
+      <path d="M0 -3 C-5 -11 4 -12 4 -6 C11 -8 13 -1 6 1 C10 7 3 10 0 5 C-5 9 -11 4 -6 0 C-11 -5 -4 -9 0 -3 Z" fill="#fff5da" stroke="#c48a65" stroke-width="1.35"/>
+      <circle cx="1" cy="0" r="2.5" fill="#edab62" stroke="none"/>
+    </g>
+  </g>
+</svg>
