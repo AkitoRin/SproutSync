@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "kind": "command",
+  "senderId": "SERVER",
+  "targetNodeId": "B",
+  "issuedAtMs": 1794500000000,
+  "ttlMs": 5000,
+  "data": { "action": "WATER_ONCE", "durationMs": 2000 }
+}

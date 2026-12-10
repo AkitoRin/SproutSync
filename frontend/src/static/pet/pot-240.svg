@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="360" viewBox="0 0 240 360" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="pot-title">
+  <title id="pot-title">带小爱心和瓢虫的蜜桃陶盆</title>
+  <defs>
+    <linearGradient id="pot-glaze" x1="0%" y1="0%" x2="76%" y2="100%">
+      <stop stop-color="#ffe0c9"/>
+      <stop offset="1" stop-color="#f5a99d"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="120" cy="346" rx="68" ry="7" fill="#785546" opacity=".13"/>
+  <g stroke="#955b56" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M61 299 H179 C178 328 166 344 148 344 H92 C74 344 62 328 61 299 Z" fill="url(#pot-glaze)"/>
+    <path d="M68 311 Q120 322 172 311" fill="none" stroke="#d68a80" opacity=".6"/>
+    <path d="M76 320 Q79 329 86 332" fill="none" stroke="#fff0dc"/>
+    <path d="M119 333 C115 330 111 327 111 323 C111 319 116 318 120 322 C124 318 129 319 129 323 C129 327 125 330 121 333 Q120 334 119 333 Z"
+          fill="#fff0d3" stroke="#d98b81" stroke-width="1.6"/>
+
+    <path d="M52 290 C52 280 81 276 120 276 C159 276 188 280 188 290 V296 C188 306 158 312 120 312 C82 312 52 306 52 296 Z"
+          fill="#ffcfb9"/>
+    <ellipse cx="120" cy="287.2" rx="55" ry="9.1" fill="#865d54" stroke="#955b56" stroke-width="2.2"/>
+    <path d="M77 290 l4 -1 m10 3 3 -.5 m51 .5 3 .5 m9 -2 4 1" fill="none" stroke="#c99878" stroke-width="1.8"/>
+    <path d="M62 299 Q80 307 110 307 M117 307 H125" fill="none" stroke="#ffeada" stroke-width="2.3"/>
+  </g>
+
+  <!-- 瓢虫停在右侧盆沿，与植物根部错开。 -->
+  <g transform="translate(173 291) rotate(15)" stroke="#664645" stroke-width="1.5" stroke-linecap="round">
+    <path d="M-6 -3 q-4 -4 -6 -1 m5 4 q-4 -2 -5 1 m11 4 -2 2 m7 -3 1 2" fill="none"/>
+    <circle cx="-6" cy="0" r="3.4" fill="#664645" stroke="none"/>
+    <ellipse cx="1" cy="0" rx="7.3" ry="5.6" fill="#f58179"/>
+    <path d="M-5.4 .5 Q1 -1 8 .7" fill="none" stroke-width="1.2"/>
+    <g fill="#664645" stroke="none">
+      <circle cx="0" cy="-2.7" r="1.1"/><circle cx="4.8" cy="-1.7" r=".85"/><circle cx="2.8" cy="2.5" r="1.1"/>
+    </g>
+    <path d="M-4 -2 q1.4 -1.3 2.6 -1.4" fill="none" stroke="#ffe4cb" stroke-width="1.25"/>
+  </g>
+</svg>

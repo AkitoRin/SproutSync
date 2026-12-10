@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "telemetry",
+  "senderId": "B",
+  "bootId": "boot-b-0003",
+  "seq": 313,
+  "uptimeMs": 245900,
+  "source": "REAL",
+  "quality": { "feedbackLux": "ok" },
+  "data": { "feedbackLux": 92.5 }
+}

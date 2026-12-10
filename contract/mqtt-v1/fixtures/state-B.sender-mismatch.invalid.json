@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "kind": "state",
+  "senderId": "A",
+  "bootId": "boot-b-0003",
+  "seq": 21,
+  "uptimeMs": 18000,
+  "source": "REAL",
+  "data": { "safetyMode": "MAINT" }
+}

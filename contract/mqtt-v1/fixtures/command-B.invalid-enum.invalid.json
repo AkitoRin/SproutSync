@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "kind": "command",
+  "senderId": "SERVER",
+  "targetNodeId": "B",
+  "requestId": "req-invalid-action",
+  "issuedAtMs": 1794500000000,
+  "ttlMs": 5000,
+  "data": { "action": "WATER_ALWAYS", "durationMs": 2000 }
+}

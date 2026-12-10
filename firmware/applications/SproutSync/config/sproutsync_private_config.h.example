@@ -1,0 +1,27 @@
+#ifndef SPROUTSYNC_PRIVATE_CONFIG_H
+#define SPROUTSYNC_PRIVATE_CONFIG_H
+
+/*
+ * 请在私有构建机器上将本文件复制为 sproutsync_private_config.h。
+ * 复制后的文件只用于本地编译，不得提交到公共仓库；下面的值只是占位符。
+ */
+
+/*
+ * 节点构建身份：A 使用 lux，B 使用 feedbackLux，C 使用 MPU6050 姿态消息。
+ * 三个宏只能启用一个；当前这块开发板使用 B。
+ */
+#define SPROUTSYNC_NODE_PROFILE_B 1
+/* C 节点构建时改为下面这一行，并删除上面的 B 宏： */
+/* #define SPROUTSYNC_NODE_PROFILE_C 1 */
+
+#define SPROUTSYNC_WIFI_SSID "CHANGE_ME"
+#define SPROUTSYNC_WIFI_PASSWORD "CHANGE_ME"
+
+#define SPROUTSYNC_BROKER_HOST "192.0.2.10"
+#define SPROUTSYNC_BROKER_PORT 1883
+#define SPROUTSYNC_MQTT_USERNAME ""
+#define SPROUTSYNC_MQTT_PASSWORD ""
+/* client ID 必须与上面的节点身份和 Broker 认证账号一一对应。C 使用 sproutsync-C。 */
+#define SPROUTSYNC_MQTT_CLIENT_ID "sproutsync-B"
+
+#endif

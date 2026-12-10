@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "telemetry",
+  "senderId": "C",
+  "bootId": "boot-c-0012",
+  "seq": 59,
+  "uptimeMs": 113000,
+  "source": "REAL",
+  "quality": { "imu": "ok" },
+  "data": { "pitchDeg": 34.2, "rollDeg": -2.1 }
+}

@@ -1,0 +1,48 @@
+static_library("sproutsync_app") {
+    # 保持 SproutSync 应用入口独立，不直接复用 SDK 的示例目标。
+    sources = [
+        "runtime/sproutsync_main.c",
+        "../nodes/A/sproutsync_node.c",
+        "../nodes/B/sproutsync_node.c",
+        "../nodes/C/sproutsync_node.c",
+        "../nodes/C/sproutsync_cover_state.c",
+        "identity/sproutsync_boot.c",
+        "wifi/sproutsync_wifi.c",
+        "../boards/e53_sc1/sproutsync_bh1750.c",
+        "../boards/e53_sc2/sproutsync_mpu6050.c",
+        "mqtt/sproutsync_mqtt.c",
+        "../nodes/B/sproutsync_input_protocol.c",
+        "../nodes/B/sproutsync_input_state.c",
+        "../nodes/B/sproutsync_inputs.c",
+    ]
+
+    include_dirs = [
+        "//utils/native/lite/include",
+        "//kernel/liteos_m/components/cmsis/2.0",
+        "//base/iot_hardware/interfaces/kits/wifiiot_lite",
+        "//foundation/communication/interfaces/kits/wifi_lite/wifiservice",
+        "//vendor/hisi/hi3861/hi3861/third_party/lwip_sack/include",
+        "//vendor/hisi/hi3861/hi3861/include",
+        "//third_party/cJSON",
+        "//third_party/paho_mqtt/MQTTPacket/src",
+        "//third_party/paho_mqtt/MQTTClient-C/src",
+        "//third_party/paho_mqtt/MQTTClient-C/src/liteOS",
+        "protocol",
+        "mqtt",
+        "wifi",
+        "identity",
+        "runtime",
+        "../boards/e53_sc1",
+        "../boards/e53_sc2",
+        "../nodes/A",
+        "../nodes/B",
+        "../nodes/C",
+        "../config",
+    ]
+
+    deps = [
+        # cJSON 负责编码信封与输入校验，Paho 提供 MQTT 3.1.1 传输。
+        "//third_party/cJSON:cjson_static",
+        "//third_party/paho_mqtt:pahomqtt_static",
+    ]
+}

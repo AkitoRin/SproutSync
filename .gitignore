@@ -6,6 +6,7 @@ coverage/
 *.log
 .env
 .env.*
+# 只上传 .example 模版文件，私有环境勿上传
 !.env.example
 *.pem
 *.key
@@ -30,3 +31,12 @@ data/*.sqlite
 data/*.sqlite-*
 evidence/**/serial-*.log
 evidence/**/mqtt-*.jsonl
+# 只上传 .example 模版文件，私有配置勿上传
+firmware/applications/SproutSync/config/sproutsync_private_config.h
+firmware/applications/SproutSync/config/sproutsync_private_config_*.h
+# 兼容旧版目录，避免旧工作区中的私有配置被误加入版本库
+firmware/applications/SproutSync/src/sproutsync_private_config.h
+
+# 外部表格导出的临时清单只能放在 __AGENT/scratch/，不得留在项目根目录
+/tbl*.manifest.json
+/tbl*.ndjson

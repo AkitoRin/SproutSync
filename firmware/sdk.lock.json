@@ -1,0 +1,41 @@
+{
+  "source": {
+    "url": "https://gitee.com/bearpi/bearpi-hm_nano.git",
+    "commit": "275854412f9d3f1b8fae62aeef25b81095b449ac"
+  },
+  "target": {
+    "product": "BearPi-HM_Nano",
+    "board": "hi3861v100",
+    "kernel": "liteos_riscv",
+    "compiler": "gcc",
+    "build_command": "PATH=\"$HOME/gn:$HOME/ninja:$HOME/gcc_riscv32/bin:$PATH\" python build.py BearPi-HM_Nano",
+    "artifact": "out/BearPi-HM_Nano/Hi3861_wifiiot_app_allinone.bin"
+  },
+  "toolchain": {
+    "riscv_gcc": "7.3.0",
+    "gn": "1523",
+    "ninja": "1.9.0",
+    "scons": "3.1.2",
+    "python": "3.8.10",
+    "make": "4.2.1"
+  },
+  "overlay": {
+    "source": "firmware/applications/SproutSync",
+    "destination": "applications/SproutSync",
+    "registration": [
+      {
+        "path": "build/lite/product/BearPi-HM_Nano.json",
+        "from": "//applications/BearPi/BearPi-HM_Nano/sample:app",
+        "to": "//applications/SproutSync:app",
+        "reason": "Use the versioned SproutSync application component as the product application entry."
+      },
+      {
+        "path": "build/lite/platform/hi3861v100_liteos_riscv/platform.json",
+        "from": "//applications/BearPi/BearPi-HM_Nano/sample:app",
+        "to": "//applications/SproutSync:app",
+        "reason": "Keep the platform component target aligned with the product component target."
+      }
+    ],
+    "transport": "Copy firmware/applications/SproutSync to applications/SproutSync with WinSCP. Keep other SDK files unchanged."
+  }
+}
