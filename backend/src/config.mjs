@@ -50,6 +50,11 @@ export function loadConfig(env = process.env) {
     mqttUsername: env.SPROUTSYNC_MQTT_USERNAME ?? '',
     mqttPassword: env.SPROUTSYNC_MQTT_PASSWORD ?? '',
     mqttClientId: env.SPROUTSYNC_MQTT_CLIENT_ID ?? `sproutsync-server-${process.pid}`,
+    qweatherKey: env.SPROUTSYNC_QWEATHER_KEY?.trim() ?? '',
+    qweatherHost: env.SPROUTSYNC_QWEATHER_HOST?.trim() || 'devapi.qweather.com',
+    aiBaseUrl: env.SPROUTSYNC_AI_BASE_URL?.trim() || 'https://api.deepseek.com/v1',
+    aiApiKey: env.SPROUTSYNC_AI_API_KEY?.trim() ?? '',
+    aiModel: env.SPROUTSYNC_AI_MODEL?.trim() || 'deepseek-chat',
     // 服务端判定窗口必须在 1~86400000ms（24h）之间；不代表设备生成时间或物理安全状态
     observationMaxAgeMs: integerConfig(env.SPROUTSYNC_OBSERVATION_MAX_AGE_MS, 30000, '观察窗口', 86400000),
     dbPath: env.SPROUTSYNC_DB_PATH === ':memory:' ? ':memory:' :

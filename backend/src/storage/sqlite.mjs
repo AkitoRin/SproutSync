@@ -468,6 +468,28 @@ export class SqliteStorage {
       .map(historyRow);
   }
 
+  /** 最新收到的遥测仍保留会话与接收窗口约束，供 AI 上下文使用。 */
+  getLatestTelemetry(options = {}) {
+    const devices = this.listDevices(options);
+    const hasNewerSequence = this.database.prepare(`
+      SELECT 1 FROM telemetry_samples
+      WHERE source = ? AND node_id = ? AND boot_id = ? AND seq > ? AND retained = 0
+      LIMIT 1
+    `);
+    return Object.fromEntries(Object.keys(NODE_ROLES).map(nodeId => {
+      const [sample] = this.listTelemetry(nodeId, 1, options);
+      if (!sample) return [nodeId, null];
+      const device = devices.find(item => item.nodeId === nodeId);
+      const flags = observationFlags({...sample, sessionConflict: Number(device?.sessionConflict)},
+        options, sample.bootId === device?.activeBootId);
+      if (flags.observedFresh && hasNewerSequence.get(sample.source, nodeId, sample.bootId, sample.seq)) {
+        flags.observedFresh = false;
+        flags.stale = true;
+      }
+      return [nodeId, {...sample, ...flags}];
+    }));
+  }
+
   /**
    * 返回最近被提升的状态快照及观察标记，保留旧 nodeId/bootId/seq/payloadJson 接口。
    * 历史 CLOSED 即使在窗口内也不是控制授权；未实现设备生成时间证明或 LWT。
@@ -493,6 +515,47 @@ export class SqliteStorage {
     if (!row) return null;
     const {observedBootId, ...result} = row;
     return {...historyRow(result), ...observationFlags(row, options, row.bootId === observedBootId)};
+  }
+
+  /** 在 SQLite 中聚合整个日期窗口，历史图表不受单设备分页上限影响。 */
+  listDailyCareTelemetry({source, from, through, dateModifier, soilMin, soilMax}) {
+    return this.database.prepare(`
+      WITH readings AS (
+        SELECT date(received_at, ?) AS day,
+               CASE WHEN node_id = 'A' AND lux >= 0 AND json_extract(quality_json, '$.lux') = 'ok'
+                    THEN lux END AS aLux,
+               CASE WHEN node_id = 'B' AND feedback_lux >= 0 AND json_extract(quality_json, '$.feedbackLux') = 'ok'
+                    THEN feedback_lux END AS bLux,
+               CASE WHEN node_id = 'A' AND soil_pct BETWEEN 0 AND 100 AND json_extract(quality_json, '$.soil') = 'ok'
+                    THEN soil_pct END AS soil,
+               node_id = 'A' AND json_extract(quality_json, '$.soil') = 'not_installed' AS soilMissing
+        FROM telemetry_samples
+        WHERE source = ? AND node_id IN ('A', 'B') AND received_at BETWEEN ? AND ? AND retained IS NOT 1
+      )
+      SELECT day, avg(aLux) AS aLux, count(aLux) AS aCount, avg(bLux) AS bLux, count(bLux) AS bCount,
+             avg(soil) AS soil, count(soil) AS soilCount, count(CASE WHEN soil BETWEEN ? AND ? THEN 1 END) AS comfortable,
+             count(CASE WHEN soilMissing THEN 1 END) AS soilMissingCount
+      FROM readings GROUP BY day
+    `).all(dateModifier, sourceOption({source}), utcTimestamp(from), utcTimestamp(through), soilMin, soilMax);
+  }
+
+  /** 守护评分使用带已知 MQTT 标志的非 retained 状态和故障事件。 */
+  iterateCareGuard({source, from, through}) {
+    const range = [sourceOption({source}), utcTimestamp(from), utcTimestamp(through)];
+    return this.database.prepare(`
+      SELECT node_id AS nodeId, received_at AS receivedAt, payload_json AS payloadJson, 0 AS eventFault
+      FROM state_history
+      WHERE source = ? AND node_id IN ('B', 'C') AND received_at BETWEEN ? AND ?
+        AND metadata_known = 1 AND retained = 0
+      UNION ALL
+      SELECT node_id, received_at, payload_json, 1
+      FROM device_events
+      WHERE source = ? AND node_id IN ('B', 'C') AND received_at BETWEEN ? AND ?
+        AND metadata_known = 1 AND retained = 0
+        AND (upper(event_code) IN ('FAULT', 'FAULT_RAISED', 'FAULT_DETECTED')
+             OR upper(trim(json_extract(payload_json, '$.data.faultCode'))) NOT IN ('', 'NONE'))
+      ORDER BY receivedAt
+    `).iterate(...range, ...range);
   }
 
   close() { this.database.close(); }

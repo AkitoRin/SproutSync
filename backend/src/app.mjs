@@ -1,7 +1,7 @@
 /**
  * 定位：查询服务的组装车间。
  * 职责：
- *      注册只读 HTTP 路由（/health、/devices、遥测、状态）；
+ *      注册设备查询和天气、AI 养护、分析路由；
  *      按需启动 MQTT 入站通道，把通过契约校验的消息交给存储层；
  *      REAL/SIM 数据隔离存储与查询，接口默认只返回 REAL；
  *      通过 storage / mqttClientFactory / logger 注入测试替身。
@@ -11,6 +11,7 @@ import Fastify from 'fastify';
 import {loadConfig} from './config.mjs';
 import {createMqttIngress} from './mqtt-ingress.mjs';
 import {SqliteStorage} from './storage/sqlite.mjs';
+import {registerV1Routes} from './v1/routes.mjs';
 
 // JSON Schema 约束：nodeId 必须是 A/B/C，source 必须是 REAL/SIM
 const nodeParams = {
@@ -32,7 +33,10 @@ const sourceQuery = {
  * @param {object} options 私有配置 config，可注入存储 storage，MQTT 测试工厂 mqttClientFactory
  * @returns {Promise<object>} 可 listen/inject/close 的 Fastify 实例。
  */
-export async function createApp({config = loadConfig(), storage, startMqtt = true, mqttClientFactory, logger = console} = {}) {
+export async function createApp({
+  config = loadConfig(), storage, startMqtt = true, mqttClientFactory, logger = console,
+  fetchImpl = globalThis.fetch, clock = Date.now, timeoutSignal = AbortSignal.timeout
+} = {}) {
   const app = Fastify({logger: false});
   const repository = storage ?? new SqliteStorage(config.dbPath);
   //
@@ -87,6 +91,8 @@ export async function createApp({config = loadConfig(), storage, startMqtt = tru
       request.params.nodeId,
       {source: request.query.source ?? 'REAL', maxAgeMs: config.observationMaxAgeMs})
   );
+
+  registerV1Routes(app, {config, repository, fetchImpl, clock, timeoutSignal});
 
   if (startMqtt) {
     ingress = createMqttIngress({

@@ -33,6 +33,25 @@ Node.js 24 LTS 使用内置 `node:sqlite`，无需另装数据库服务；运行
 
 `/health.mqttConnected` 表示 CONNECT/CONNACK 成功；`subscriptionsReady` 表示全部 SUBACK 授权符合要求。HTTP 可以访问不代表 MQTT 已登录，MQTT 已登录也不代表已收到开发板数据。
 
+## 天气、AI 顾问和养护分析
+
+| 请求 | 参数与行为 |
+|---|---|
+| `GET /api/v1/weather` | `lat`、`lon` 优先，其次 `city`（默认重庆）。和风实况按两位小数的经纬度缓存 15 分钟。缺少 Key 或查询失败时返回 HTTP 200、`source: "FALLBACK"` 和示例温湿度。 |
+| `GET /api/v1/ai/advice` | 接受 `source`（默认 `REAL`）、`plantName`、`species`、`city`、`lat`、`lon`。使用 SQLite 中的 A/B/C 遥测、B/C 状态和天气，按会话序号、观测新鲜度、植物资料和地点缓存 2 分钟。模型不可用时以 HTTP 200 返回规则卡片和 `degraded: true`。 |
+| `POST /api/v1/ai/chat` | JSON 包含 `question`，可附 `history`（`user` / `assistant`）、`source`、`plantName`、`species` 和 `weather`。模型结合 SQLite 与最近 6 条对话，回复最多 200 字。模型不可用时以 HTTP 200 返回规则答复和 `degraded: true`。 |
+| `GET /api/v1/analytics` | `days` 为 `7` 或 `30`（默认 `7`），`source` 为 `REAL` 或 `SIM`（默认 `REAL`）。按北京时间和服务端接收时间统计，包含今天及窗口内无样本的日期。 |
+
+天气和模型都可选。环境变量见 [`.env.example`](.env.example)。和风使用控制台分配的专属 API Host，模型使用 OpenAI 兼容 Base URL、Key 和模型名。模型请求超时为 10 秒，和风城市解析及实况共享 1.8 秒时限。成功结果才进入缓存。和风已公布契约所用 `/v7/weather/now` 于 2027-06-01 停止服务。[和风 API Host](https://dev.qweather.com/docs/configuration/api-host/) · [弃用公告](https://dev.qweather.com/en/docs/deprecated/)
+
+AI 上下文将过期或质量异常的传感器值置空。规则和模型提示均要求由节点 B 本地裁决硬件动作，遵守开盖联锁、冷却和故障保护。
+
+每日评分公式如下。`note` 记录实际采用的样本数、稳定状态数和扣分原因，`breakdown` 按各项窗口总分计算占比，按窗口天数计算日均分。
+
+- **光照 0–40 分。** 优先取有效 A `lux` 的均值，当天没有有效 A 光照时取有效 B `feedbackLux` 均值。均值除以 3000 lx，再乘 40，封顶并四舍五入。`lux` 为所用均值的整数值。
+- **水分 0–40 分。** A 的有效 `soilMoisturePct` 中，30% 到 70%（含端点）的样本占比乘 40，再四舍五入。`soil` 为有效样本均值的整数值。两项遥测均要求对应质量为 `ok`，并排除已知 retained 样本。无有效样本的维度记 0 分，趋势值填 0，由 `note` 标识数据缺失。
+- **守护 0–20 分。** B、C 每节点最多 10 分，按稳定状态条数除以当日有 MQTT 元数据的非 retained 状态条数换算，无状态记 0。B 的 `NORMAL`、`MAINT` 和 C 在 `imu: ok` 时的 `OPEN`、`CLOSED` 可计为稳定，故障状态除外。出现故障状态或事件，或者当日相邻状态间隔、末条状态到统计截止的间隔超过观察窗口，该节点最高 5 分。分数反映历史记录。
+
 ## Topic、QoS 与接收边界
 
 | 订阅 | 请求 QoS |
