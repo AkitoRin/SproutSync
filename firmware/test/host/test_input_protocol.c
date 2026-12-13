@@ -52,6 +52,10 @@ int main(int argc, char **argv)
     (void)cJSON_AddNumberToObject(output, "coverPresent", message.cover_present);
     (void)cJSON_AddNumberToObject(output, "imuValid", message.imu_valid);
     (void)cJSON_AddNumberToObject(output, "imuQualityPresent", message.imu_quality_present);
+    if (message.pitch_valid) (void)cJSON_AddNumberToObject(output, "pitchDeg", message.pitch_deg);
+    else (void)cJSON_AddNullToObject(output, "pitchDeg");
+    if (message.roll_valid) (void)cJSON_AddNumberToObject(output, "rollDeg", message.roll_deg);
+    else (void)cJSON_AddNullToObject(output, "rollDeg");
     (void)cJSON_AddNumberToObject(output, "coverState", message.cover_state);
     (void)cJSON_AddStringToObject(output, "eventCode", message.event_code);
     encoded = cJSON_PrintUnformatted(output);

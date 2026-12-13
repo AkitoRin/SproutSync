@@ -151,7 +151,7 @@ test('B null feedbackLux requires quality.feedbackLux rather than the A lux key'
   assert.ok(result.errors.includes('feedbackLux null requires quality.feedbackLux'));
 });
 
-test('Publish/subscribe intent matches the v0.6 routing table', () => {
+test('Publish/subscribe intent matches the project routing table', () => {
   assert.deepEqual(PUBLISH_INTENT.A, [
     'sproutsync/v1/telemetry/A',
     'sproutsync/v1/state/A',
@@ -161,6 +161,7 @@ test('Publish/subscribe intent matches the v0.6 routing table', () => {
     'sproutsync/v1/telemetry/A',
     'sproutsync/v1/state/C',
     'sproutsync/v1/event/C',
+    'sproutsync/v1/telemetry/C',
     'sproutsync/v1/command/B'
   ]);
   assert.deepEqual(ACL_MATRIX.SERVER.publish, ['sproutsync/v1/command/B']);

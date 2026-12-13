@@ -19,17 +19,18 @@ static int lock_depth;
 static int fail_lock, fail_queue, fail_thread, parse_fail, interrupt_parse;
 static int parse_count;
 static SproutSyncInputMessage parsed;
+static const char *expected_topic;
 static char expected_payload[32];
+static char last_log[256];
 
 static int HostPrintf(const char *format, ...)
 {
-    char line[256];
     va_list args;
     assert(lock_depth == 0);
     va_start(args, format);
-    int result = vsnprintf(line, sizeof(line), format, args);
+    int result = vsnprintf(last_log, sizeof(last_log), format, args);
     va_end(args);
-    assert(result >= 0 && (size_t)result < sizeof(line));
+    assert(result >= 0 && (size_t)result < sizeof(last_log));
     return result;
 }
 uint32_t osKernelGetTickCount(void) { return ticks; }
@@ -68,7 +69,7 @@ void *osThreadNew(osThreadFunc_t function, void *argument, const osThreadAttr_t 
 int SproutSyncInputParse(const char *topic, const char *payload, size_t length, SproutSyncInputMessage *out)
 {
     assert(lock_depth == 0);
-    assert(strcmp(topic, "sproutsync/v1/telemetry/A") == 0);
+    assert(strcmp(topic, expected_topic) == 0);
     assert(strlen(expected_payload) == length && memcmp(payload, expected_payload, length) == 0);
     ++parse_count;
     if (interrupt_parse) SproutSyncInputsInvalidate();
@@ -87,18 +88,60 @@ static void Reset(void)
     strcpy(parsed.boot_id, "sim-a-one"); parsed.lux_present = parsed.lux_valid = 1;
     parsed.lux_quality_present = parsed.lux_quality_ok = 1;
     parsed.lux = 35; parsed.seq = 1; parsed.uptime_ms = 1000;
+    expected_topic = "sproutsync/v1/telemetry/A";
     strcpy(expected_payload, "abc");
 }
 static int Enqueue(char *payload)
 {
-    const char *topic = "sproutsync/v1/telemetry/A";
-    return SproutSyncInputsEnqueue(topic, strlen(topic), payload, 3U, 0, 0, 0);
+    return SproutSyncInputsEnqueue(expected_topic, strlen(expected_topic), payload, 3U, 0, 0, 0);
 }
 static void Drain(void)
 {
     InputFrame frame;
     while (osMessageQueueGet(input_queue, &frame, NULL, 0U) == osOK) ProcessFrame(&frame);
 }
+
+static void TestCAngleObservation(void)
+{
+    char payload[] = "abc";
+    Reset();
+    assert(SproutSyncInputsStart() == 0);
+    expected_topic = "sproutsync/v1/state/C";
+    parsed.kind = SPROUTSYNC_INPUT_C_STATE;
+    strcpy(parsed.boot_id, "sim-c-one");
+    parsed.seq = 2;
+    parsed.uptime_ms = 2000;
+    parsed.cover_present = parsed.imu_quality_present = parsed.imu_valid = 1;
+    parsed.cover_state = SPROUTSYNC_COVER_CLOSED;
+    assert(Enqueue(payload) == 0);
+    Drain();
+    SproutSyncInputObservation *cover = &input_state.nodes[SPROUTSYNC_INPUT_SIM][SPROUTSYNC_INPUT_C_COVER_SLOT];
+    assert(cover->field_observed && cover->cover_state == SPROUTSYNC_COVER_CLOSED);
+
+    expected_topic = "sproutsync/v1/telemetry/C";
+    parsed.kind = SPROUTSYNC_INPUT_C_TELEMETRY;
+    parsed.seq = 1;
+    parsed.uptime_ms = 1000;
+    parsed.cover_present = 0;
+    parsed.pitch_valid = parsed.roll_valid = 1;
+    parsed.pitch_deg = 12.5;
+    parsed.roll_deg = -3.25;
+    assert(Enqueue(payload) == 0);
+    Drain();
+    assert(strstr(last_log, "pitchDeg=12.5 rollDeg=-3.25 controlAllowed=0") != NULL);
+    assert(Enqueue(payload) == 0);
+    Drain();
+    assert(strstr(last_log, "result=duplicate seq=1 observed=0") != NULL);
+
+    parsed.seq = 3;
+    parsed.uptime_ms = 3000;
+    parsed.imu_valid = parsed.pitch_valid = parsed.roll_valid = 0;
+    assert(Enqueue(payload) == 0);
+    Drain();
+    assert(strstr(last_log, "pitchDeg=null rollDeg=null controlAllowed=0") != NULL);
+    assert(cover->field_observed && cover->cover_state == SPROUTSYNC_COVER_CLOSED && cover->highest_seq == 2);
+}
+
 int main(void)
 {
     Reset(); fail_queue = 1; assert(SproutSyncInputsStart() == -1 && input_queue == NULL);
@@ -128,6 +171,7 @@ int main(void)
     assert(SproutSyncInputsEnqueue(NULL, 1, payload, 3, 0, 0, 0) == -1);
     fail_lock = 1; assert(Enqueue(payload) == -1 && input_fault);
     assert(lock_depth == 0);
-    puts("PASS input queue: deep copy, bounds, overflow, epochs, parse race, backlog, lock/start failures");
+    TestCAngleObservation();
+    puts("PASS input queue: deep copy, bounds, overflow, epochs, parse race, backlog, lock/start failures, C angles");
     return 0;
 }

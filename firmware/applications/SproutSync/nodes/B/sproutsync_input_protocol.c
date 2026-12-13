@@ -1,6 +1,6 @@
 /**
  * @file sproutsync_input_protocol.c
- * @brief 按当前 MQTT v1 契约校验 B 的三类输入，不执行任何设备动作。
+ * @brief 按当前 MQTT v1 契约校验 B 的输入，不执行任何设备动作。
  *
  * SDK cJSON 负责建树和字段读取；有界词法检查补足其宽松数字解析、字符串
  * 控制字符和 NUL 的边界。字段规则对应 message.schema.json 与 validate.mjs，
@@ -287,7 +287,7 @@ static int ReadCover(const cJSON *data, SproutSyncInputMessage *message)
     return 1;
 }
 
-/** 支持完整 telemetryData 字段集合，同时保持 A 至少一个环境字段的条件。 */
+/** 校验完整 telemetryData 字段集合，并要求发送节点的测量字段存在。 */
 static int ReadTelemetry(const cJSON *data, const cJSON *quality, SproutSyncInputMessage *message)
 {
     static const char *const names[] = {"lux", "soilRaw", "soilMoisturePct", "temperatureC",
@@ -313,7 +313,15 @@ static int ReadTelemetry(const cJSON *data, const cJSON *quality, SproutSyncInpu
             message->lux_valid = IsFiniteNumber(item) && message->lux_quality_ok;
         }
     }
-    return environment_present;
+    if (message->kind == SPROUTSYNC_INPUT_A_TELEMETRY) return environment_present;
+
+    const cJSON *pitch = Field(data, "pitchDeg");
+    const cJSON *roll = Field(data, "rollDeg");
+    message->pitch_valid = message->imu_valid && cJSON_IsNumber(pitch);
+    message->roll_valid = message->imu_valid && cJSON_IsNumber(roll);
+    if (message->pitch_valid) message->pitch_deg = pitch->valuedouble;
+    if (message->roll_valid) message->roll_deg = roll->valuedouble;
+    return pitch != NULL || roll != NULL;
 }
 
 static int ReadState(const cJSON *data, const cJSON *quality, SproutSyncInputMessage *message)
@@ -373,6 +381,8 @@ int SproutSyncInputParse(const char *topic, const char *payload,
     if (topic_length > SPROUTSYNC_INPUT_TOPIC_MAX) return -1;
     if (strcmp(topic, "sproutsync/v1/telemetry/A") == 0) {
         candidate.kind = SPROUTSYNC_INPUT_A_TELEMETRY; kind = "telemetry"; sender = "A";
+    } else if (strcmp(topic, SPROUTSYNC_INPUT_C_TELEMETRY_TOPIC) == 0) {
+        candidate.kind = SPROUTSYNC_INPUT_C_TELEMETRY; kind = "telemetry"; sender = "C";
     } else if (strcmp(topic, "sproutsync/v1/state/C") == 0) {
         candidate.kind = SPROUTSYNC_INPUT_C_STATE; kind = "state"; sender = "C";
     } else if (strcmp(topic, "sproutsync/v1/event/C") == 0) {
@@ -403,7 +413,9 @@ int SproutSyncInputParse(const char *topic, const char *payload,
     candidate.lux_quality_ok = IsText(Field(quality, "lux"), "ok");
     candidate.imu_quality_present = Field(quality, "imu") != NULL;
     candidate.imu_valid = IsText(Field(quality, "imu"), "ok");
-    if (candidate.kind == SPROUTSYNC_INPUT_A_TELEMETRY) valid = ReadTelemetry(data, quality, &candidate);
+    if (candidate.kind == SPROUTSYNC_INPUT_A_TELEMETRY || candidate.kind == SPROUTSYNC_INPUT_C_TELEMETRY) {
+        valid = ReadTelemetry(data, quality, &candidate);
+    }
     else if (candidate.kind == SPROUTSYNC_INPUT_C_STATE) valid = ReadState(data, quality, &candidate);
     else valid = ReadEvent(data, quality, &candidate);
     if (valid) *out = candidate;

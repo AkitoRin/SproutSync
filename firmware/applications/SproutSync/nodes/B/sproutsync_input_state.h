@@ -38,9 +38,23 @@ typedef struct {
     unsigned int receipt_next;
 } SproutSyncInputObservation;
 
+typedef enum {
+    SPROUTSYNC_INPUT_A_SLOT,
+    SPROUTSYNC_INPUT_C_COVER_SLOT,
+    SPROUTSYNC_INPUT_C_ANGLE_SLOT,
+    SPROUTSYNC_INPUT_SLOT_COUNT
+} SproutSyncInputSlot;
+
+static inline SproutSyncInputSlot SproutSyncInputSlotForKind(SproutSyncInputKind kind)
+{
+    if (kind == SPROUTSYNC_INPUT_A_TELEMETRY) return SPROUTSYNC_INPUT_A_SLOT;
+    if (kind == SPROUTSYNC_INPUT_C_TELEMETRY) return SPROUTSYNC_INPUT_C_ANGLE_SLOT;
+    return SPROUTSYNC_INPUT_C_COVER_SLOT;
+}
+
 typedef struct {
-    /** 第一维 REAL/SIM，第二维 A/C；仅由接收工作任务访问。 */
-    SproutSyncInputObservation nodes[2][2];
+    /** REAL/SIM 各自记录 A 遥测、C 盖状态/事件及 C 倾角；仅由接收任务访问。 */
+    SproutSyncInputObservation nodes[2][SPROUTSYNC_INPUT_SLOT_COUNT];
 } SproutSyncInputState;
 
 typedef enum {

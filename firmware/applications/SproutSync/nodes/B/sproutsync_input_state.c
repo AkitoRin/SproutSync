@@ -17,11 +17,12 @@ void SproutSyncInputStateInit(SproutSyncInputState *state)
 void SproutSyncInputStateInvalidate(SproutSyncInputState *state)
 {
     for (unsigned int source = 0; source < 2U; ++source) {
-        for (unsigned int node = 0; node < 2U; ++node) {
-            state->nodes[source][node].node_observed = 0;
-            state->nodes[source][node].field_observed = 0;
-            state->nodes[source][node].field_recovery_required = state->nodes[source][node].seen;
-            state->nodes[source][node].field_recovery_floor = state->nodes[source][node].highest_seq;
+        for (unsigned int slot = 0; slot < SPROUTSYNC_INPUT_SLOT_COUNT; ++slot) {
+            SproutSyncInputObservation *value = &state->nodes[source][slot];
+            value->node_observed = 0;
+            value->field_observed = 0;
+            value->field_recovery_required = value->seen;
+            value->field_recovery_floor = value->highest_seq;
         }
     }
 }
@@ -29,8 +30,8 @@ void SproutSyncInputStateInvalidate(SproutSyncInputState *state)
 void SproutSyncInputStateExpire(SproutSyncInputState *state, uint32_t now, uint32_t frequency)
 {
     for (unsigned int source = 0; source < 2U; ++source) {
-        for (unsigned int node = 0; node < 2U; ++node) {
-            SproutSyncInputObservation *value = &state->nodes[source][node];
+        for (unsigned int slot = 0; slot < SPROUTSYNC_INPUT_SLOT_COUNT; ++slot) {
+            SproutSyncInputObservation *value = &state->nodes[source][slot];
             if (!WithinWindow(value->last_tick, now, frequency)) value->node_observed = 0;
             if (!WithinWindow(value->field_tick, now, frequency)) value->field_observed = 0;
         }
@@ -41,12 +42,18 @@ SproutSyncInputOutcome SproutSyncInputStateApply(SproutSyncInputState *state,
     const SproutSyncInputMessage *message, uint64_t fingerprint, int retained,
     uint32_t received_tick, uint32_t now, uint32_t frequency)
 {
-    unsigned int node = message->kind == SPROUTSYNC_INPUT_A_TELEMETRY ? 0U : 1U;
-    SproutSyncInputObservation *value = &state->nodes[(unsigned int)message->source][node];
+    SproutSyncInputSlot slot = SproutSyncInputSlotForKind(message->kind);
+    SproutSyncInputObservation *value = &state->nodes[(unsigned int)message->source][slot];
     int advances_node;
-    int has_field = node == 0U ? message->lux_present : message->cover_present;
-    int negative_quality = node == 0U ? message->lux_quality_present && !message->lux_quality_ok :
-        message->imu_quality_present && !message->imu_valid;
+    int has_field = 0;
+    int negative_quality = 0;
+    if (slot == SPROUTSYNC_INPUT_A_SLOT) {
+        has_field = message->lux_present;
+        negative_quality = message->lux_quality_present && !message->lux_quality_ok;
+    } else if (slot == SPROUTSYNC_INPUT_C_COVER_SLOT) {
+        has_field = message->cover_present;
+        negative_quality = message->imu_quality_present && !message->imu_valid;
+    }
     int affects_field = has_field || negative_quality;
     SproutSyncInputStateExpire(state, now, frequency);
     if (retained) return SPROUTSYNC_INPUT_RETAINED;
@@ -105,7 +112,7 @@ SproutSyncInputOutcome SproutSyncInputStateApply(SproutSyncInputState *state,
             value->field_recovery_required = 1;
             value->field_recovery_floor = message->seq;
         } else if (can_recover) value->field_recovery_required = 0;
-        if (has_field && node == 0U) {
+        if (has_field && slot == SPROUTSYNC_INPUT_A_SLOT) {
             value->lux = message->lux;
             value->field_observed = can_recover && !negative_quality && message->lux_valid;
         } else if (has_field) {
