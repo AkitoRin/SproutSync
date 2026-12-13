@@ -1,66 +1,139 @@
 <template>
-	<view class="panel card">
+	<view class="panel glass-card">
 		<view
 			class="panel-head"
-			:aria-label="expanded ? '收起原始数据' : '展开原始数据'"
+			:aria-label="expanded ? '收起环境读数详情' : '展开环境读数详情'"
 			@click="toggle"
 		>
-			<text>{{ expanded ? '▾' : '▸' }} 查看原始数据</text>
-			<text class="panel-tag">演示数据</text>
+			<view class="panel-title-wrap">
+				<ui-icon name="sliders" :size="28" color="#1f9d62" />
+				<text class="panel-title">详细环境读数</text>
+			</view>
+			<view class="panel-right">
+				<text class="panel-tag" :class="{ 'panel-tag--real': isReal }">{{ sourceText }}</text>
+				<view class="panel-arrow" :class="{ open: expanded }">
+					<ui-icon name="chevron" :size="26" color="#647d70" />
+				</view>
+			</view>
 		</view>
 		<view v-if="expanded" class="panel-body">
-			<view class="panel-note">以下为原始数值，质量见标签</view>
+			<view class="panel-note">读数与传感状态如实展示，“待接入”表示尚未安装该探头，不代表数值为 0。</view>
 			<view v-for="row in raw" :key="row.label" class="panel-row">
 				<text class="row-label">{{ row.label }}</text>
-				<text class="row-value mono">{{ row.value }}</text>
-				<text class="row-q" :class="'q-' + row.quality">{{ row.quality }}</text>
+				<text class="row-value num-tabular">{{ row.value }}</text>
+				<text class="row-q" :class="'q-' + row.quality">{{ qualityText(row.quality) }}</text>
 			</view>
 		</view>
 	</view>
 </template>
 
 <script>
-/** 折叠原始数据面板：默认折叠，顶部固定诚实提示 */
+import UiIcon from '@/components/ui-icon/ui-icon.vue'
+import * as haptics from '@/utils/haptics.js'
+
+const Q_LABELS = {
+	ok: '正常',
+	stale: '已过期',
+	invalid: '待校验',
+	not_installed: '待接入',
+	calibrating: '校准中'
+}
+
 export default {
 	name: 'data-panel',
+	components: { UiIcon },
 	props: {
-		raw: { type: Array, default: () => [] }
+		raw: { type: Array, default: () => [] },
+		isReal: { type: Boolean, default: false }
 	},
 	data() {
 		return { expanded: false }
 	},
+	computed: {
+		sourceText() {
+			return this.isReal ? '实时数据' : '演示预览'
+		}
+	},
 	methods: {
 		toggle() {
+			haptics.tapLight()
 			this.expanded = !this.expanded
+		},
+		qualityText(q) {
+			return Q_LABELS[q] || q
 		}
 	}
 }
 </script>
 
 <style scoped>
-.panel { padding: 28rpx; margin-top: 32rpx; }
+.panel {
+	padding: 26rpx 28rpx;
+	margin-top: 24rpx;
+}
 .panel-head {
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
-	font-size: 26rpx;
-	color: var(--mint-deep);
 }
-.panel-tag { font-size: 20rpx; color: var(--muted); }
-.panel-body { margin-top: 20rpx; border-top: 1rpx solid var(--line); padding-top: 16rpx; }
-.panel-note { font-size: 20rpx; color: var(--faint); margin-bottom: 12rpx; }
-.panel-row {
+.panel-title-wrap {
 	display: flex;
 	align-items: center;
 	gap: 12rpx;
-	padding: 14rpx 0;
+}
+.panel-title {
+	font-size: 27rpx;
+	font-weight: 600;
+	color: var(--ink);
+}
+.panel-right {
+	display: flex;
+	align-items: center;
+	gap: 12rpx;
+}
+.panel-tag {
+	font-size: 19rpx;
+	font-weight: 600;
+	color: var(--amber-deep);
+	background: var(--amber-soft);
+	padding: 4rpx 14rpx;
+	border-radius: 999rpx;
+}
+.panel-tag--real {
+	color: var(--jade-deep);
+	background: var(--jade-soft);
+}
+.panel-arrow {
+	transition: transform 220ms ease;
+	display: flex;
+	align-items: center;
+}
+.panel-arrow.open {
+	transform: rotate(90deg);
+}
+.panel-body {
+	margin-top: 22rpx;
+	border-top: 1rpx solid var(--line);
+	padding-top: 18rpx;
+}
+.panel-note {
+	font-size: 21rpx;
+	color: var(--muted);
+	margin-bottom: 14rpx;
+	line-height: 1.5;
+}
+.panel-row {
+	display: flex;
+	align-items: center;
+	gap: 14rpx;
+	padding: 15rpx 0;
 	border-bottom: 1rpx solid var(--line);
 }
 .panel-row:last-child { border-bottom: none; }
-.row-label { font-size: 24rpx; color: var(--muted); flex: 1; }
-.row-value { font-size: 24rpx; color: var(--ink); }
-.row-q { font-size: 18rpx; padding: 2rpx 10rpx; border-radius: 999rpx; flex-shrink: 0; }
-.q-ok { color: var(--mint-deep); background: var(--mint-50); }
-.q-not_installed { color: #b5852e; background: rgba(255, 217, 122, 0.3); }
-.q-stale, .q-invalid, .q-calibrating { color: var(--muted); background: rgba(143, 163, 152, 0.15); }
+.row-label { font-size: 25rpx; color: var(--ink-2); flex: 1; }
+.row-value { font-size: 26rpx; font-weight: 600; color: var(--ink); }
+.row-q { font-size: 19rpx; font-weight: 600; padding: 4rpx 14rpx; border-radius: 999rpx; flex-shrink: 0; }
+.q-ok { color: var(--jade-deep); background: var(--jade-soft); }
+.q-not_installed { color: var(--amber-deep); background: var(--amber-soft); }
+.q-stale, .q-invalid, .q-calibrating { color: var(--muted); background: rgba(122, 146, 132, 0.14); }
 </style>

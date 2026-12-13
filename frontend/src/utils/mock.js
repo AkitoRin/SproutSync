@@ -1,96 +1,87 @@
 /**
- * 单一数据源：后续接后端只替换本文件。
- * 纯本地 mock，无网络请求、无 MQTT、不下发命令。
- * 注意：界面文案全部口语化，技术语义只存在于此层与 state.js。
+ * 本地演示数据源（字段名对齐《02 系统架构设计 v0.6》）
+ * 当处于「演示预览」模式时使用；切换到「实时连线」时由 api/live.js 接管。
  */
+import { getProfile } from './profile.js'
 
-/** 植物状态枚举 */
+/** 植物情绪枚举 */
 export const PLANT_STATES = {
-	happy: { key: 'happy', label: '开心', bubble: '谢谢你来看我！', face: 'happy' },
-	thirsty: { key: 'thirsty', label: '口渴', bubble: '我有点渴了…', face: 'thirsty' },
-	lowLight: { key: 'lowLight', label: '缺光', bubble: '有点没精神呢', face: 'lowLight' },
-	sleeping: { key: 'sleeping', label: '休眠', bubble: '晚安…Zzz', face: 'sleeping' },
-	maint: { key: 'maint', label: '维护中', bubble: '正在维护，请稍等', face: 'maint' }
+	happy: { key: 'happy', label: '心情舒畅', shortLabel: '舒畅', bubble: '今天阳光软软的，谢谢你来看我～', face: 'happy' },
+	thirsty: { key: 'thirsty', label: '有点口渴', shortLabel: '口渴', bubble: '泥土有点干啦，想喝一口小水～', face: 'thirsty' },
+	lowLight: { key: 'lowLight', label: '想要晒光', shortLabel: '偏暗', bubble: '房间暗暗的，能给我开点柔光吗？', face: 'lowLight' },
+	sleeping: { key: 'sleeping', label: '安静休眠', shortLabel: '休眠', bubble: '晚安啦… 明天早上再见 Zzz', face: 'sleeping' },
+	maint: { key: 'maint', label: '保护暂停', shortLabel: '保护', bubble: '正在贴心照料中，水泵已自动锁定', face: 'maint' }
 }
 
-/** 质量枚举（映射架构文档）：ok / stale / invalid / not_installed / calibrating */
+/** 质量枚举友好文案 */
 export const QUALITY = {
 	ok: '正常',
-	stale: '数据陈旧',
-	invalid: '数据无效',
-	not_installed: '未安装',
+	stale: '已过期',
+	invalid: '待校验',
+	not_installed: '待接入',
 	calibrating: '校准中'
 }
 
-/** 摸摸头随机台词（4 条，500ms 内不重复由页面层控制） */
+/** 摸摸叶子随机台词 */
 export const PET_LINES = [
-	'嘿嘿，好舒服～',
-	'再摸一下嘛～',
-	'今天的你最好啦！',
-	'咯咯咯，痒痒的～'
+	'嘿嘿，叶尖痒痒的，好舒服～',
+	'再轻轻摸一下嘛～',
+	'被你照顾的每一天都很开心！',
+	'感受到你的温度啦，我要努力长新叶～'
 ]
 
-/** 生长日记（至少 5 条，覆盖 happy/thirsty/maint/lowLight） */
+/** 近期养护与成长记录（演示模式） */
 export const DIARY = [
-	{ id: 1, date: '11-20', text: '今天晒了 6 小时太阳，暖洋洋的', mood: 'happy' },
-	{ id: 2, date: '11-21', text: '有点渴啦，想起你浇的水', mood: 'thirsty' },
-	{ id: 3, date: '11-22', text: '做了开盖维护，被照顾得很好', mood: 'maint' },
-	{ id: 4, date: '11-23', text: '光线暗暗的，有点没精神', mood: 'lowLight' },
-	{ id: 5, date: '11-24', text: '喝饱水啦，叶子都精神了', mood: 'happy' },
-	{ id: 6, date: '11-25', text: '你来看我，超级开心！', mood: 'happy' }
+	{ id: 1, date: '今天 09:20', text: '清晨阳光刚好，沐芽舒展了两片嫩叶', mood: 'happy', tag: '自然光' },
+	{ id: 2, date: '昨天 19:45', text: '傍晚室内偏暗，自动柔和补光陪伴了 20 分钟', mood: 'lowLight', tag: '补光' },
+	{ id: 3, date: '12-08', text: '完成了一次 3 秒定量浇水，喝饱后精神满满', mood: 'thirsty', tag: '浇水' },
+	{ id: 4, date: '12-07', text: '打开舱盖修剪了叶尖，期间安全守护自动生效', mood: 'maint', tag: '照料' },
+	{ id: 5, date: '12-06', text: '空气温润、光线柔和，安安静静长高了一点点', mood: 'happy', tag: '陪伴' }
 ]
 
-/** 心情曲线（≥7 条，跨度一周） */
+/** 近 7 日状态趋势 */
 export const MOOD_SERIES = [
-	{ date: '11-20', score: 42 },
-	{ date: '11-21', score: 60, tag: '浇水' },
-	{ date: '11-22', score: 48 },
-	{ date: '11-23', score: 78, tag: '补光' },
-	{ date: '11-24', score: 68 },
-	{ date: '11-25', score: 86, tag: '维护' },
-	{ date: '11-26', score: 92 }
+	{ date: '12-04', score: 54, detail: '光照温和，静静蓄力的一天' },
+	{ date: '12-05', score: 66, tag: '浇水', detail: '定量补水后叶片立刻挺括' },
+	{ date: '12-06', score: 60, detail: '微阴天，保持舒适湿度' },
+	{ date: '12-07', score: 78, tag: '照料', detail: '开盖整理叶面，守护状态正常' },
+	{ date: '12-08', score: 72, tag: '补光', detail: '傍晚柔和补光，色泽鲜亮' },
+	{ date: '12-09', score: 86, detail: '各项指标平衡，状态极佳' },
+	{ date: '今天', score: 92, tag: '佳', detail: '晨光透亮，心情满分' }
 ]
 
-/** 原始数据（含 not_installed 项，演示"未安装 ≠ 测得 0"） */
+/** 演示模式基础原始数据 */
 export const RAW_DATA = [
-	{ label: '光照', value: '6120 lx', quality: 'ok' },
-	{ label: '土壤湿度', value: '45 %', quality: 'ok' },
-	{ label: '舱盖状态', value: 'CLOSED', quality: 'ok' },
+	{ label: '环境光照', value: '3280 lx', quality: 'ok' },
+	{ label: '土壤湿度', value: '48 %', quality: 'ok' },
+	{ label: '舱盖状态', value: '已闭合', quality: 'ok' },
 	{ label: '空气温度', value: '—', quality: 'not_installed' },
 	{ label: '空气湿度', value: '—', quality: 'not_installed' }
 ]
 
-/** 基础 mock 数据对象（字段名对齐 02 文档 3.3 / 4.1 的契约命名） */
+/** 基础 mock 快照 */
 export const MOCK = {
 	plant: {
-		name: '小绿',
-		species: '绿萝',
-		stage: 'young',
-		birthday: '2026-11-14',
+		name: '沐芽',
+		species: '桌面绿萝',
+		stage: 'grow',
+		birthday: '2026-11-28',
 		daysTogether: 12
 	},
 	sensor: {
-		// ===== A 环境感知节点（telemetry/A） =====
-		lux: 6120,
+		lux: 3280,
 		soilRaw: 2150,
-		soilMoisturePct: 45,
+		soilMoisturePct: 48,
 		temperatureC: null,
 		humidityPct: null,
-
-		// ===== B 执行与安全节点（state/B）=====
-		feedbackLux: null,
-		safetyMode: 'NORMAL',   // INIT / NORMAL / MAINT / FAULT
-		pumpMode: 'IDLE',       // IDLE / RUNNING / COOLDOWN
+		feedbackLux: 3120,
+		safetyMode: 'NORMAL',
+		pumpMode: 'IDLE',
 		lightOn: false,
-
-		// ===== C 舱体维护节点（state/C）=====
-		coverState: 'CLOSED',   // OPEN / CLOSED / UNKNOWN
+		coverState: 'CLOSED',
 		pitchDeg: 1.2,
-
-		// ===== 字段质量（文档 3.3：ok/stale/invalid/not_installed/calibrating）=====
+		rollDeg: 0.4,
 		quality: { lux: 'ok', soil: 'ok', air: 'not_installed', imu: 'ok' },
-
-		// ===== 元信息（接后端后由服务端 receivedAt 填充）=====
 		source: 'SIM',
 		lastUpdatedAt: null
 	},
@@ -99,22 +90,21 @@ export const MOCK = {
 	diary: DIARY,
 	moodSeries: MOOD_SERIES,
 	rawData: RAW_DATA,
-	quality: '演示数据'
+	quality: '演示预览'
 }
 
-/** 深拷贝返回，避免页面间共享引用被污染 */
 export function clone(obj) {
 	return JSON.parse(JSON.stringify(obj))
 }
 
-/**
- * 取当前数据快照；overrides 用于调试模式覆盖传感器
- * 例：getSnapshot({ coverState: 'OPEN' }) → 派生 maint
- */
 export function getSnapshot(overrides) {
 	const data = clone(MOCK)
+	data.plant = Object.assign({}, data.plant, getProfile())
 	if (overrides && typeof overrides === 'object') {
 		Object.assign(data.sensor, overrides)
+		if (overrides.quality && typeof overrides.quality === 'object') {
+			data.sensor.quality = Object.assign({}, MOCK.sensor.quality, overrides.quality)
+		}
 	}
 	return data
 }

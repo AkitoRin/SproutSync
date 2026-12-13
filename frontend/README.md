@@ -46,7 +46,11 @@ npm run build:mp-weixin -w @sproutsync/frontend
 npm run dev:h5 -w @sproutsync/frontend
 ```
 
-同一台电脑上的 SproutSync 后端运行在 `127.0.0.1:3000` 时，打开 H5 页面并进入 **调试 → 实机联调**。面板通过开发服务器的代理读取后端的 MQTT 状态、B 的反馈光照、C 的姿态和盖状态。点击「刷新实机数据」可查看新的接收序号与时间。首页和调试页的演示预设使用原有的模拟数据。
+同一台电脑上的 SproutSync 后端运行在 `127.0.0.1:3000` 时：
+
+- H5 预览与开发服务器已通过 [vite.config.js](vite.config.js) 自动代理 `/api/v1/*`（天气、AI 建议/对话、养护审计分析）和 `/api/*`（实时观测 `/health`、`/devices` 等）；
+- 微信小程序在开发者工具中勾选「不校验合法域名」即可直连本机 `http://127.0.0.1:3000`（在 **我的 → 高级选项 → 设备状态与实验室** 中可切换「演示预览 / 实时连线」与后端地址）；
+- 真实和风天气与大模型 API Key 统一配置在本机私有 `backend/.env`（复制自 `backend/.env.example`，**严禁提交进 Git**），未配置时前后端均会自动无感降级。
 
 > ⚠️ **必须打开 `dist/**/mp-weixin` 目录，不能直接打开 `frontend` 根目录**。
 > 微信开发者工具只认识小程序产物（`app.json` + `project.config.json`），`src/` 里的 `.vue` 是源码，工具无法解析。
@@ -104,26 +108,36 @@ frontend/
 │   ├── pages.json           # 页面路由 + tabBar（原 app.json）
 │   ├── uni.scss             # SCSS 变量
 │   ├── pages/
-│   │   ├── index/index.vue      # 首页：盆栽 + 浇水状态机 + 天气
-│   │   ├── detail/detail.vue    # 成长日记 + 心情曲线 + 原始数据
-│   │   ├── settings/settings.vue# 照料贴士（只读）
-│   │   └── debug/debug.vue      # 调试台：5 态 / 阶段 / 天气 / 倾倒
+│   │   ├── index/index.vue      # 中央主页（沐芽）：盆栽舞台 + 2×2 环境卡片 + AI 今日建议 + 浇水/补光 + 天气定位抽屉
+│   │   ├── detail/detail.vue    # 左侧 Tab（记录）：7/30 天可审计堆叠柱状图 + 多维趋势折线图 + 养护日记
+│   │   ├── settings/settings.vue# 右侧 Tab（我的）：账号预览 + 植物档案改名 + 守护规则 + 偏好开关 + 实验室入口
+│   │   ├── advisor/advisor.vue  # 子页：AI 园艺顾问（三维度诊断卡 + 快捷提问 + 多轮对话）
+│   │   └── debug/debug.vue      # 子页（实验室）：演示/实机连线切换 + 三板实时读数 + 状态调试预设
 │   ├── components/
-│   │   ├── plant-pet/       # 盆栽形象（三阶段 SVG + 动画）
-│   │   ├── status-pill/     # 状态标签
-│   │   ├── water-button/    # 浇水按钮
-│   │   ├── weather-badge/   # 天气角标
+│   │   ├── top-bar/         # 沉浸式顶部安全栏（适配胶囊按钮与状态栏高度）
+│   │   ├── floating-dock/   # 悬浮雾面液态玻璃 3 栏底栏（中央水晶球未选灰态 / 选中翠绿摇晃）
+│   │   ├── ui-icon/         # 统一矢量 SVG Data URI 图标库（H5 与小程序通用）
+│   │   ├── audit-charts/    # 可审计 100 分评分柱状图与多系列 SVG 折线图
+│   │   ├── plant-pet/       # 盆栽形象（三阶段 SVG + 轻拍/浇水/补光动画）
+│   │   ├── status-pill/     # 状态与数据源胶囊
+│   │   ├── water-button/    # 海洋蓝浇水主按钮
+│   │   ├── weather-badge/   # 可点击定位/选城的天气角标
 │   │   ├── diary-item/      # 日记条目
 │   │   └── data-panel/      # 折叠原始数据
 │   ├── utils/
-│   │   ├── mock.js          # 本地 mock 数据源（字段名已对齐 02 契约）
+│   │   ├── mock.js          # 本地演示数据源（字段名已对齐 02 契约）
 │   │   ├── state.js         # 三维设备状态 + 情绪派生 + 浇水裁决 + UI 状态机
+│   │   ├── advisor.js       # 本地规则园艺顾问（后端 AI 不可用或未配 Key 时降级兜底）
+│   │   ├── profile.js       # 本地植物档案、账号预览与连接偏好持久化
+│   │   ├── haptics.js       # 触感反馈封装（仅真机 iOS/Android 触发，自动排除开发者工具）
 │   │   ├── format.js        # 展示层格式化
 │   │   ├── motion.js        # 动效降级开关
-│   │   └── weather.js       # 天气接口层（当前 mock）
+│   │   └── weather.js       # 天气工具封装（优先走后端代理，失败回退示例）
 │   ├── api/                 # 后端接入层
 │   │   ├── contract.js      # 契约：信封解析、Topic、字段映射、命令/回执枚举
-│   │   └── client.js        # 网络：REST 快照 + WebSocket 实时 + 命令生命周期
+│   │   ├── client.js        # 网络：REST 快照 + WebSocket 实时 + 命令生命周期
+│   │   ├── live.js          # 跨端 `uni.request` 实时观测查询（支持 H5 与微信小程序直连 A/B/C）
+│   │   └── services.js      # 后端 `/api/v1/*` 业务接入（天气 + 模糊定位、AI 建议/对话、可审计分析）
 │   └── static/              # 图片与 SVG（原 assets）
 └── dist/                    # 编译产物（git 忽略）
     ├── dev/mp-weixin/       # ← 开发模式产物，微信开发者工具打开这个
@@ -179,17 +193,10 @@ createApiClient({ useMock: false, wsUrl: '', fallbackPolling: true, pollInterval
 
 ### 当前接入状态
 
-`DEFAULT_CONFIG.useMock = true` —— 不发起任何网络请求，直接读本地 mock，页面照常运行。接后端时只需：
-
-```js
-createApiClient({
-  useMock: false,
-  baseUrl: 'http://<后端地址>:3000',
-  wsUrl: 'ws://<后端地址>:3000/events'
-})
-```
-
-页面代码无需改动。
+- 业务服务层 [src/api/services.js](src/api/services.js) 已对接后端四大 v1 接口：`GET /api/v1/weather`、`GET /api/v1/ai/advice`、`POST /api/v1/ai/chat`、`GET /api/v1/analytics`；
+- 实机观测层 [src/api/live.js](src/api/live.js) 已通过 `uni.request` 兼容微信小程序与 H5，在 **我的 → 设备状态与实验室** 切换「实时连线」即可读取后端 A/B/C 实时遥测；
+- 默认以「演示预览」模式启动，保证无后端或未填外部 Key 时也能完整体验全部界面与交互，同时诚实标注「演示 / 规则」来源，不把 `SIM` 混作 `REAL`。
+- 定位权限：`src/manifest.json` 已声明 `getFuzzyLocation` 模糊定位；真机体验版/正式版需在微信公众平台后台开通 `wx.getFuzzyLocation` 接口权限并完成用户隐私保护指引审核（未开通时可直接使用抽屉内的手动城市切换）。
 
 ## 迁移映射（原生小程序 → uni-app）
 
