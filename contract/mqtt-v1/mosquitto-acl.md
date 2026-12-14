@@ -6,7 +6,7 @@ Mosquitto 必须先认证客户端身份；下面的 `user` 名称是认证后�
 | identity | publish | subscribe |
 | --- | --- | --- |
 | A | `telemetry/A`, `state/A`, `event/A` | none required by v0.6 |
-| B | `telemetry/B`, `state/B`, `event/B`, `ack/B` | `telemetry/A`, `state/C`, `event/C`, `command/B` |
+| B | `telemetry/B`, `state/B`, `event/B`, `ack/B` | `telemetry/A`, `telemetry/C`, `state/C`, `event/C`, `command/B` |
 | C | `telemetry/C`, `state/C`, `event/C` | none required by v0.6 |
 | SERVER | `command/B` | `telemetry/+`, `state/+`, `event/+`, `ack/B` |
 
@@ -26,6 +26,7 @@ topic write sproutsync/v1/state/B
 topic write sproutsync/v1/event/B
 topic write sproutsync/v1/ack/B
 topic read sproutsync/v1/telemetry/A
+topic read sproutsync/v1/telemetry/C
 topic read sproutsync/v1/state/C
 topic read sproutsync/v1/event/C
 topic read sproutsync/v1/command/B

@@ -27,8 +27,8 @@ static int subscribe_count;
 static int subscribe_failure_index = -1;
 static int subscribe_failure_rc;
 static enum QoS subscribe_failure_grant;
-static enum QoS requested_qos[3];
-static const char *requested_topics[3];
+static enum QoS requested_qos[4];
+static const char *requested_topics[4];
 static messageHandler registered_handler;
 static int disconnect_count;
 static int network_disconnect_count;
@@ -112,7 +112,7 @@ int MQTTSubscribeWithResults(MQTTClient *client, const char *topic, enum QoS qos
 {
     int index = subscribe_count++;
     (void)client;
-    assert(index < 3);
+    assert((size_t)index < sizeof(requested_topics) / sizeof(requested_topics[0]));
     requested_qos[index] = qos;
     requested_topics[index] = topic;
     registered_handler = handler;
@@ -187,11 +187,13 @@ static void TestSuback(void)
     ResetSubscriptions();
     assert(SproutSyncMqttSubscribeInputs(NULL) == -1);
     assert(SproutSyncMqttSubscribeInputs(&mqtt) == 0);
-    assert(subscribe_count == 3 && registered_handler != NULL);
-    assert(requested_qos[0] == QOS0 && requested_qos[1] == QOS1 && requested_qos[2] == QOS1);
+    assert(subscribe_count == 4 && registered_handler != NULL);
+    assert(requested_qos[0] == QOS0 && requested_qos[1] == QOS1 &&
+        requested_qos[2] == QOS1 && requested_qos[3] == QOS0);
     assert(strcmp(requested_topics[0], "sproutsync/v1/telemetry/A") == 0);
     assert(strcmp(requested_topics[1], "sproutsync/v1/state/C") == 0);
     assert(strcmp(requested_topics[2], "sproutsync/v1/event/C") == 0);
+    assert(strcmp(requested_topics[3], "sproutsync/v1/telemetry/C") == 0);
 
     /* SDK 的 rc=0 不能覆盖 SUBACK 拒绝、降级或越界授权。 */
     const enum QoS grants[] = {SUBFAIL, QOS0, QOS2};

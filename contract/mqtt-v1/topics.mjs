@@ -53,8 +53,8 @@ export const PUBLISH_INTENT = freezeMatrix({
 });
 
 /**
- * v0.6 中的订阅意图：SERVER 消费设备消息；B 消费 A 的环境数据、C 的
- * 维护信号以及发给自己的 command Topic。
+ * SERVER 消费设备消息，B 消费 A 的环境数据、C 的倾角与维护信号，
+ * 以及发给自己的 command Topic。
  *
  * 这张表只描述计划中的 ACL，不会改变 Broker 的实际状态。
  */
@@ -64,6 +64,7 @@ export const SUBSCRIBE_INTENT = freezeMatrix({
     'sproutsync/v1/telemetry/A',
     'sproutsync/v1/state/C',
     'sproutsync/v1/event/C',
+    'sproutsync/v1/telemetry/C',
     'sproutsync/v1/command/B'
   ],
   C: [],

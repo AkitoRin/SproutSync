@@ -26,7 +26,8 @@ if (outputRelative.startsWith('..') || isAbsolute(outputRelative)) throw new Err
 const payloadDirectory = join(outputDirectory, 'input-protocol-cases');
 mkdirSync(payloadDirectory, {recursive: true});
 
-const topics = {a: 'sproutsync/v1/telemetry/A', state: 'sproutsync/v1/state/C', event: 'sproutsync/v1/event/C'};
+const topics = {a: 'sproutsync/v1/telemetry/A', c: 'sproutsync/v1/telemetry/C',
+  state: 'sproutsync/v1/state/C', event: 'sproutsync/v1/event/C'};
 const base = (kind, senderId, data, quality) => ({schemaVersion: 1, kind, senderId,
   bootId: `old-boot-${senderId}-0001`, seq: 0, uptimeMs: 12500, source: 'SIM',
   ...(quality === undefined ? {} : {quality}), data});
@@ -48,6 +49,22 @@ for (const name of readdirSync(fixtures).filter(name => /^(telemetry-A|event-C|s
 add('sim-a-values', topics.a, a(), {kind: 0, source: 1, luxPresent: 1, luxValid: 1, lux: 42.5});
 add('sim-c-state', topics.state, state(), {kind: 1, source: 1, coverPresent: 1, imuValid: 1, coverState: 2});
 add('sim-c-event', topics.event, event(), {kind: 2, source: 1, coverPresent: 1, imuValid: 1, coverState: 1, eventCode: 'COVER_OPENED'});
+const cAngles = JSON.parse(readFileSync(join(fixtures, 'telemetry-C.valid.json'), 'utf8'));
+add('c-angles-with-both-axes', topics.c, cAngles, {kind: 3, source: 0, pitchDeg: 34.2, rollDeg: -2.1});
+add('c-pitch-only', topics.c, base('telemetry', 'C', {pitchDeg: -12.5}, {imu: 'ok'}),
+  {pitchDeg: -12.5, rollDeg: null});
+add('c-roll-only', topics.c, base('telemetry', 'C', {rollDeg: 90}, {imu: 'ok'}),
+  {pitchDeg: null, rollDeg: 90});
+add('c-angles-null', topics.c, base('telemetry', 'C', {pitchDeg: null, rollDeg: null}, {imu: 'invalid'}),
+  {pitchDeg: null, rollDeg: null});
+add('c-angles-invalid-quality', topics.c, {...cAngles, quality: {imu: 'stale'}},
+  {pitchDeg: null, rollDeg: null});
+add('c-angles-missing-imu-quality', topics.c, {...cAngles, quality: {other: 'ok'}},
+  {pitchDeg: null, rollDeg: null});
+add('c-angles-null-needs-imu-key', topics.c, base('telemetry', 'C', {pitchDeg: null}, {other: 'ok'}));
+add('c-angles-invalid-value', topics.c, {...cAngles, data: {pitchDeg: 'tilted'}});
+add('c-angles-required', topics.c, {...cAngles, data: {lux: 20}});
+add('c-angles-topic-sender-mismatch', topics.c, {...cAngles, senderId: 'A'});
 const realA = a(); realA.source = 'REAL'; add('real-label-preserved', topics.a, realA, {source: 0});
 const noLux = a(); noLux.data = {temperatureC: -4.5}; noLux.quality = {air: 'ok'};
 add('valid-without-lux', topics.a, noLux, {luxPresent: 0, luxValid: 0});
@@ -145,10 +162,9 @@ raw('numeric-token-over-sdk-limit', topics.a, rawA.replace('42.5', '0.' + '0'.re
 const longEvent = event(); longEvent.data.eventCode = 'e'.repeat(64); raw('event-over-limit', topics.event, JSON.stringify(longEvent), 'eventCode 接收资源上限 63 字节');
 raw('payload-over-limit', topics.a, rawA + ' '.repeat(769), 'payload 接收资源上限 768 字节');
 raw('topic-over-limit', 'x'.repeat(64), rawA, 'Topic 接收资源上限 63 字节');
-for (const [name, message, topic] of [['b-telemetry', base('telemetry', 'B', {feedbackLux: 3}, {feedbackLux: 'ok'}), 'sproutsync/v1/telemetry/B'],
-  ['c-telemetry', base('telemetry', 'C', {pitchDeg: 3}, {imu: 'ok'}), 'sproutsync/v1/telemetry/C']]) {
-  raw(`unsupported-${name}`, topic, JSON.stringify(message), '本模块只接收 telemetry/A、state/C、event/C');
-}
+const bTelemetry = base('telemetry', 'B', {feedbackLux: 3}, {feedbackLux: 'ok'});
+raw('unsupported-b-telemetry', 'sproutsync/v1/telemetry/B', JSON.stringify(bTelemetry),
+  '本模块只接收 telemetry/A、telemetry/C、state/C、event/C');
 const whitePadded = Buffer.from(' \t\n' + rawA + '\r\n ');
 cases.push({name: 'json-whitespace-accepted', topic: topics.a, payload: whitePadded, message: a()});
 cases.push({name: 'payload-exact-byte-limit', topic: topics.a,

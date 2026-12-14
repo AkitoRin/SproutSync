@@ -4,6 +4,7 @@
  */
 #include <stdio.h>
 #include "MQTTClient.h"
+#include "sproutsync_input_protocol.h"
 #include "sproutsync_inputs.h"
 #include "sproutsync_mqtt.h"
 #include "sproutsync_node_hooks.h"
@@ -69,6 +70,7 @@ int SproutSyncNodeSubscribeInputs(SproutSyncMqtt *mqtt)
         {"sproutsync/v1/telemetry/A", QOS0},
         {"sproutsync/v1/state/C", QOS1},
         {"sproutsync/v1/event/C", QOS1},
+        {SPROUTSYNC_INPUT_C_TELEMETRY_TOPIC, QOS0},
     };
     if (mqtt == NULL) return -1;
     for (size_t i = 0; i < sizeof(subscriptions) / sizeof(subscriptions[0]); ++i) {

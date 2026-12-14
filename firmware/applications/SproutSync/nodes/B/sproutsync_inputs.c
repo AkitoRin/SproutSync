@@ -62,6 +62,7 @@ int SproutSyncInputsEnqueue(const char *topic, size_t topic_length, const char *
     (void)memcpy(frame.topic, topic, topic_length);
     frame.topic[topic_length] = '\0';
     if (strcmp(frame.topic, "sproutsync/v1/telemetry/A") != 0 &&
+        strcmp(frame.topic, SPROUTSYNC_INPUT_C_TELEMETRY_TOPIC) != 0 &&
         strcmp(frame.topic, "sproutsync/v1/state/C") != 0 &&
         strcmp(frame.topic, "sproutsync/v1/event/C") != 0) return -1;
     (void)memcpy(frame.payload, payload, payload_length);
@@ -94,24 +95,31 @@ static uint64_t Fingerprint(const InputFrame *frame)
 }
 
 /** 保持摘要短于 SDK 单条 printf 的常用上限，不打印任意原始字符串。 */
-static void PrintObservation(const SproutSyncInputMessage *message, SproutSyncInputOutcome outcome,
-    const SproutSyncInputObservation *value, uint32_t generation)
+static void PrintObservation(const char *topic, const SproutSyncInputMessage *message,
+    SproutSyncInputOutcome outcome, const SproutSyncInputObservation *value, uint32_t generation)
 {
-    unsigned int node = message->kind == SPROUTSYNC_INPUT_A_TELEMETRY ? 0U : 1U;
     const char *outcomes[] = {"accepted", "duplicate", "old", "retained", "expired", "candidate", "collision"};
-    const char *cover = value->cover_state == SPROUTSYNC_COVER_OPEN ? "OPEN" :
-        value->cover_state == SPROUTSYNC_COVER_CLOSED ? "CLOSED" : "UNKNOWN";
-    const char *kind = message->kind == SPROUTSYNC_INPUT_A_TELEMETRY ? "telemetry" :
-        message->kind == SPROUTSYNC_INPUT_C_STATE ? "state" : "event";
-    printf("[SproutSync][INPUT] topic=sproutsync/v1/%s/%c epoch=%lu\r\n",
-        kind, node == 0U ? 'A' : 'C', (unsigned long)generation);
+    const char node = message->kind == SPROUTSYNC_INPUT_A_TELEMETRY ? 'A' : 'C';
+    const int is_angle = message->kind == SPROUTSYNC_INPUT_C_TELEMETRY;
+    const int observed = is_angle ? outcome == SPROUTSYNC_INPUT_ACCEPTED &&
+        (message->pitch_valid || message->roll_valid) : value->field_observed;
+    printf("[SproutSync][INPUT] topic=%s epoch=%lu\r\n", topic, (unsigned long)generation);
     printf("[SproutSync][INPUT] source=%s node=%c result=%s seq=%llu observed=%d conflict=%d epoch=%lu\r\n",
-        message->source == SPROUTSYNC_INPUT_REAL ? "REAL" : "SIM", node == 0U ? 'A' : 'C',
-        outcomes[(unsigned int)outcome], (unsigned long long)message->seq, value->field_observed,
+        message->source == SPROUTSYNC_INPUT_REAL ? "REAL" : "SIM", node,
+        outcomes[(unsigned int)outcome], (unsigned long long)message->seq, observed,
         value->session_conflict, (unsigned long)generation);
-    if (node == 0U && value->field_observed) {
+    if (is_angle) {
+        if (outcome != SPROUTSYNC_INPUT_ACCEPTED) return;
+        char pitch[24] = "null";
+        char roll[24] = "null";
+        if (message->pitch_valid) (void)snprintf(pitch, sizeof(pitch), "%.6g", message->pitch_deg);
+        if (message->roll_valid) (void)snprintf(roll, sizeof(roll), "%.6g", message->roll_deg);
+        printf("[SproutSync][INPUT] pitchDeg=%s rollDeg=%s controlAllowed=0\r\n", pitch, roll);
+    } else if (node == 'A' && value->field_observed) {
         printf("[SproutSync][INPUT] lux=%.2f controlAllowed=0\r\n", value->lux);
-    } else if (node == 1U) {
+    } else if (node == 'C') {
+        const char *cover = value->cover_state == SPROUTSYNC_COVER_OPEN ? "OPEN" :
+            value->cover_state == SPROUTSYNC_COVER_CLOSED ? "CLOSED" : "UNKNOWN";
         printf("[SproutSync][INPUT] cover=%s observed=%d controlAllowed=0\r\n", cover, value->field_observed);
     }
 }
@@ -147,11 +155,10 @@ static void ProcessFrame(const InputFrame *frame)
     }
     outcome = SproutSyncInputStateApply(&input_state, &message, fingerprint, frame->retained,
         frame->received_tick, osKernelGetTickCount(), osKernelGetTickFreq());
-    snapshot = input_state.nodes[(unsigned int)message.source]
-        [message.kind == SPROUTSYNC_INPUT_A_TELEMETRY ? 0U : 1U];
+    snapshot = input_state.nodes[(unsigned int)message.source][SproutSyncInputSlotForKind(message.kind)];
     (void)osKernelRestoreLock(previous);
     /* 记录的是此代次提交时的快照，不把日志当作此刻在线或安全查询接口。 */
-    PrintObservation(&message, outcome, &snapshot, frame->generation);
+    PrintObservation(frame->topic, &message, outcome, &snapshot, frame->generation);
 }
 
 static void InputTask(void *argument)
