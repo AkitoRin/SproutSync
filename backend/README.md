@@ -52,6 +52,52 @@ AI 上下文将过期或质量异常的传感器值置空。规则和模型提�
 - **水分 0–40 分。** A 的有效 `soilMoisturePct` 中，30% 到 70%（含端点）的样本占比乘 40，再四舍五入。`soil` 为有效样本均值的整数值。两项遥测均要求对应质量为 `ok`，并排除已知 retained 样本。无有效样本的维度记 0 分，趋势值填 0，由 `note` 标识数据缺失。
 - **守护 0–20 分。** B、C 每节点最多 10 分，按稳定状态条数除以当日有 MQTT 元数据的非 retained 状态条数换算，无状态记 0。B 的 `NORMAL`、`MAINT` 和 C 在 `imu: ok` 时的 `OPEN`、`CLOSED` 可计为稳定，故障状态除外。出现故障状态或事件，或者当日相邻状态间隔、末条状态到统计截止的间隔超过观察窗口，该节点最高 5 分。分数反映历史记录。
 
+## 登录、一舱绑定和个人守护规则
+
+下表路径以 `/api/v1` 开头。个人接口需要 `Authorization: Bearer <token>`，登录结果包含 `token`、`expiresAt` 和 `user`。会话自签发起有效 24 小时，退出吊销当前会话。
+
+| 请求 | 请求体与结果 |
+|---|---|
+| `POST /auth/register` | `{login,password,nickname?}`，登录名去首尾空白并转小写。成功 `201`，重名 `409` |
+| `POST /auth/login` | `{login,password}`，错误凭据 `401`，请求过频或密码校验忙时 `429` |
+| `POST /auth/wechat` | `{code,nickname?}`，后端用临时 code 向微信换取身份。配置缺失返回 `503 WECHAT_NOT_CONFIGURED` |
+| `POST /auth/demo` | 取得共用 SIM 演示账号的会话，关闭时返回 `403` |
+| `GET /auth/me` | `{user,authMethod,chamber,plant,careProfile}` |
+| `POST /auth/logout` | `{ok:true}` |
+| `GET /chambers/current` | `{chamber,plant}`，未绑定时 `chamber:null` |
+| `POST /chambers/bind` | `{method,payload,claimCode?,plantName?,species?}`，`method` 为 `nfc`、`qr` 或 `code`。成功返回 `{chamber,plant}` |
+| `POST /chambers/unbind` | `{bindingRevision}`，解绑返回 `{ok:true,chamber:null,plant}`，旧版本返回 `409` |
+| `PUT /plants/current` | `{plantName,species}`，返回 `{plant}`。档案包含 `plantName`、`species`、`daysTogether`、`updatedAt` |
+| `GET /care-profile` | `{values,defaults,limits,revision,applyMode,updatedAt}`。未保存时使用版本 `1`、`updatedAt:null` |
+| `PUT /care-profile` | `{values,expectedRevision}`，`values` 包含四个整数规则。成功返回更新后的完整快照 |
+| `POST /care-profile/reset` | `{field?,expectedRevision}`，逐项或全部恢复默认。更新和重置遇到版本冲突均返回 `409`，响应携带 `current` |
+
+`005` 迁移预置 `SS-CHAMBER-B01`（REAL）和 `SS-DEMO-B01`（SIM）。绑定 URI 示例为 `sproutsync://bind?chamber=SS-CHAMBER-B01&claim=...`，也可传舱体码或已登记的 NFC UID。UID 忽略冒号、横杠和大小写。绑定返回 B 作为中心节点，以及同源的 A/B/C。解绑后植物与规则仍归原账号。演示账号只能认领 SIM 舱，正式账号也可绑定未占用的 SIM 舱。
+
+设置 `SPROUTSYNC_REAL_CHAMBER_NFC_UID` 后，启动时会同步 REAL 舱的 UID。配置的 `SPROUTSYNC_REAL_CHAMBER_CLAIM_CODE` 自首次加载或换码起有效 15 分钟，认领成功后核销，同码重启仍沿用原有效期。用新码重启可重新发放。非生产环境且未配置认领码时，可用公开演示码 `SPROUT-B01`。公网部署使用 `NODE_ENV=production`、HTTPS 和独立认领码。`SPROUTSYNC_ALLOW_DEMO_AUTH` 留空时按环境取默认值，本地开发启用，生产关闭。微信登录使用模板中的 AppID 和 Secret，正式小程序还需配置 HTTPS 请求合法域名。
+
+守护规则的 `applyMode` 为 `advisory_only`。前端在 5 秒撤销窗口内保留草稿，确认或倒计时结束后提交。带有效 Bearer 的 AI 请求会使用个人植物与规则偏好。匿名请求沿用公开的实验数据接口和现有行为。全程由 B 的本地安全策略裁决硬件动作。
+
+## 网页扫码登录与控制台
+
+以下路径同样以 `/api/v1` 开头。`006` 记录应用会话的签发来源，并新增扫码票据表。迁移前签发的会话在 `/auth/me` 显示 `LEGACY`。
+
+| 请求 | 请求体与结果 |
+|---|---|
+| `POST /auth/qr/create` | 允许空 JSON，按 IP 限频。返回 `201` 与 `{ticket,pollSecret,confirmCode,expiresAt,qrPayload,wxacodeDataUrl}` |
+| `POST /auth/qr/poll` | `{ticket,pollSecret}`。返回 `{state,confirmCode,expiresAt,consumed,scannedByNickname}`。状态可为 `PENDING`、`SCANNED`、`CONFIRMED`、`REJECTED` 或 `EXPIRED` |
+| `POST /auth/qr/scan` | `{ticket}` 和小程序 Bearer。首扫锁定账号，同一账号重复扫码得到同一确认码 |
+| `POST /auth/qr/confirm`、`POST /auth/qr/reject` | `{ticket}` 和小程序 Bearer。可以直接决定尚未扫描的票据，返回 `{ok:true,state,confirmCode}` |
+| `POST /auth/qr/exchange` | `{ticket,pollSecret}`。核销已确认票据并返回 `{token,expiresAt,authMethod:'QR_WEB',user}`，重复领取返回 `409` |
+| `GET /console/overview` | 需 Bearer。返回个人资料、MQTT 摘要、A/B/C 观测、派生告警、7 天分析和最近 12 条设备事件或 B/C 状态记录 |
+| `GET /console/history?days=7&limit=30` | 需 Bearer。返回 7 或 30 天分析与同窗口最近日志。`limit` 可取 1–200，日志含事件、B/C 状态及遥测 |
+
+票据自创建起 120 秒有效。网页把 `pollSecret` 留在发起页面的内存里，二维码只含 `ticket`。手机和电脑展示相同的四位确认码，用户确认后，网页再调用 `exchange`。SQLite 仅保存轮询密钥和会话 token 的摘要，已确认票据与新网页会话在一笔事务中提交。扫码和控制台响应均标记 `Cache-Control: no-store`。
+
+配置微信 AppID 与 Secret 后，生码使用 `stable_token`，按 `expires_in` 提前 5 分钟刷新并合并并发取凭据的请求。每张票据尝试一次 `getwxacodeunlimit`，微信请求共用 5 秒时限。`SPROUTSYNC_WECHAT_QR_ENV_VERSION` 默认为 `trial`，也可填 `develop` 或 `release`。官方码失败时 `wxacodeDataUrl:null`，页面可通过普通 `qrPayload` 走小程序内扫码。真机需要目标版本内已注册的 `pages/qr-confirm/qr-confirm`。
+
+扫码、确认和拒绝使用 `WECHAT_MINI` 会话。本地未配齐微信凭据时，非生产环境还接受 `PASSWORD` 会话。演示账号始终无法授权网页登录。控制台每次按当前用户查绑定，未绑定时返回 `200` 和 `accessState:'BINDING_REQUIRED'`，设备相关数据为空。已绑定时返回 `accessState:'READY'` 并按 `chamber.source` 查询。开发环境启用演示登录后可查看已绑定 SIM 舱，生产控制台拒绝演示会话。
+
 ## Topic、QoS 与接收边界
 
 | 订阅 | 请求 QoS |

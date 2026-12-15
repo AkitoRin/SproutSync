@@ -41,24 +41,25 @@ export async function createApp({
   const repository = storage ?? new SqliteStorage(config.dbPath);
   //
   let ingress = null;
+  const getHealth = () => ({
+    ok: true,
+    mqttConnected: ingress?.status.connected ?? false,
+    subscriptionsReady: ingress?.status.subscriptionsReady ?? false,
+    mqttError: ingress?.status.lastError ?? null,
+    commandHandling: 'disabled'
+  });
   // Fastify 的路由公式：app.METHOD(path 路径, {schema: 校验规则}, handler 处理函数)
   // schema 用于请求校验和 OpenAPI 文档生成；参数不合法直接 400，handler 根本不会被调用
-  app.get(
-    '/health',
-    async () => ({
-      ok: true,
-      mqttConnected: ingress?.status.connected ?? false,
-      subscriptionsReady: ingress?.status.subscriptionsReady ?? false,
-      mqttError: ingress?.status.lastError ?? null,
-      commandHandling: 'disabled'
-    })
-  );
+  app.get('/health', getHealth);
 
   app.get(
     '/devices',
     {schema: {querystring: sourceQuery}},
-    async request => repository.listDevices(
-      {source: request.query.source ?? 'REAL', maxAgeMs: config.observationMaxAgeMs})
+    async request => {
+      const options = {source: request.query.source ?? 'REAL', now: clock(), maxAgeMs: config.observationMaxAgeMs};
+      return repository.listDevices(options).map(device =>
+        device.nodeId === 'C' ? {...device, potTilt: repository.getPotTiltState(options)} : device);
+    }
   );
 
   app.get(
@@ -92,7 +93,7 @@ export async function createApp({
       {source: request.query.source ?? 'REAL', maxAgeMs: config.observationMaxAgeMs})
   );
 
-  registerV1Routes(app, {config, repository, fetchImpl, clock, timeoutSignal});
+  registerV1Routes(app, {config, repository, fetchImpl, clock, timeoutSignal, getHealth});
 
   if (startMqtt) {
     ingress = createMqttIngress({

@@ -121,6 +121,55 @@ test('weather resolves cities through GeoAPI and normalizes cloudy, rainy and ni
   ]);
 });
 
+test('weather resolves Chongqing districts directly without requiring GeoAPI', async t => {
+  const calls = [];
+  const {app} = await setup(t, {env: WEATHER_ENV, fetchImpl: async url => {
+    calls.push([url.pathname, url.searchParams.get('location')]);
+    return nowWeather('501', '雾');
+  }});
+  const beibei = await get(app, '/api/v1/weather', {city: '重庆北碚区'});
+  const wanzhou = await get(app, '/api/v1/weather', {city: '万州区'});
+  assert.equal(beibei.source, 'QWEATHER');
+  assert.equal(beibei.city, '重庆北碚区');
+  assert.equal(wanzhou.source, 'QWEATHER');
+  assert.deepEqual(calls, [
+    ['/v7/weather/now', '106.44,29.83'],
+    ['/v7/weather/now', '108.41,30.81']
+  ]);
+});
+
+test('weather reverse-geocodes GPS coordinates when resolveCity=1 and normalizes English labels to Chinese', async t => {
+  const calls = [];
+  const {app} = await setup(t, {env: WEATHER_ENV, fetchImpl: async url => {
+    calls.push([url.pathname, url.searchParams.get('location'), url.searchParams.get('lang')]);
+    if (url.pathname === '/geo/v2/city/lookup') {
+      return Response.json({code: '200', location: [{name: '北碚', adm2: '重庆', adm1: '重庆市'}]});
+    }
+    return nowWeather('100', 'Sunny');
+  }});
+  const res = await get(app, '/api/v1/weather', {lat: '29.8254', lon: '106.4379', resolveCity: '1'});
+  assert.equal(res.source, 'QWEATHER');
+  assert.equal(res.city, '重庆·北碚');
+  assert.equal(res.label, '晴');
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([, , lang]) => lang === 'zh'));
+});
+
+test('weather passes adm qualifier for City·District strings', async t => {
+  const geoQueries = [];
+  const {app} = await setup(t, {env: WEATHER_ENV, fetchImpl: async url => {
+    if (url.pathname === '/geo/v2/city/lookup') {
+      geoQueries.push({location: url.searchParams.get('location'), adm: url.searchParams.get('adm')});
+      return Response.json({code: '200', location: [{name: '西湖', lat: '30.259', lon: '120.130'}]});
+    }
+    return nowWeather('101', '多云');
+  }});
+  const res = await get(app, '/api/v1/weather', {city: '杭州·西湖'});
+  assert.equal(res.source, 'QWEATHER');
+  assert.equal(res.city, '杭州·西湖');
+  assert.deepEqual(geoQueries, [{location: '西湖', adm: '杭州'}]);
+});
+
 test('weather uses a 200 fallback for HTTP errors, provider errors and malformed measurements, then retries', async t => {
   const remaining = [new Response('test-weather', {status: 429}), Response.json({code: '401'}),
     Response.json({code: '200', now: {temp: '', humidity: '62'}}), nowWeather()];
@@ -299,7 +348,7 @@ test('weather and both AI routes degrade after the upstream deadline, including 
   assert.equal((await get(app, '/api/v1/weather')).source, 'FALLBACK');
   assert.equal((await get(app, '/api/v1/ai/advice')).degraded, true);
   assert.equal((await chat(app, {question: '天气如何？'})).degraded, true);
-  assert.deepEqual(deadlines, [1800, 1800, 10_000, 10_000]);
+  assert.deepEqual(deadlines, [7500, 7500, 10_000, 10_000]);
   assert.deepEqual(aborts, [
     ['/v7/weather/now', 'ABORT_ERR'], ['/v7/weather/now', 'ABORT_ERR'],
     ['/compatible/v1/chat/completions', 'ABORT_ERR'], ['/compatible/v1/chat/completions', 'ABORT_ERR']

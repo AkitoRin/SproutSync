@@ -269,7 +269,8 @@ test('disk reopen preserves receipts, source isolation and retired session decis
     assert.equal(storage.getCurrentState('B', {now: at(4)}).bootId, 'new-session');
     assert.equal(storage.listDevices({now: at(4)})[0].lastSeenAt, at(1));
     assert.deepEqual(storage.listDevices({source: 'SIM'}), []);
-    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 4);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
   } finally {
     storage?.close();
     rmSync(directory, {recursive: true, force: true});
@@ -332,8 +333,63 @@ test('forward migration upgrades a disk database already using receipt migration
     assert.equal(storage.saveValidMessage(topic(pending), pending, at(1)).outcome, 'candidate_session');
     assert.equal(storage.database.prepare("SELECT boot_id AS bootId FROM boot_sessions WHERE status = 'active'").get().bootId,
       'known-v2-session');
-    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 4);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
     assert.equal(storage.listTelemetry('B')[0].bootId, 'unknown-v3-session');
+  } finally {
+    legacy?.close();
+    storage?.close();
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+test('004 to 005 disk upgrade preserves observed sessions and seeds two unbound chambers exactly once', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'sproutsync-v4-migration-'));
+  const databasePath = join(directory, 'observed-v4.sqlite');
+  let legacy;
+  let storage;
+  try {
+    legacy = new DatabaseSync(databasePath);
+    legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    const migrations = ['001_initial.sql', '002_receipts_and_observed_sessions.sql',
+      '003_candidate_boot_sessions.sql', '004_session_confirmations.sql'];
+    for (const [index, filename] of migrations.entries()) {
+      legacy.exec(readFileSync(new URL(`../database/migrations/${filename}`, import.meta.url), 'utf8'));
+      legacy.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, START);
+    }
+    legacy.prepare(`INSERT INTO boot_sessions (
+      source, node_id, boot_id, status, first_observed_at, last_observed_at, highest_seq
+    ) VALUES ('REAL', 'B', 'old-active', 'active', ?, ?, 18)`).run(START, START);
+    legacy.prepare(`INSERT INTO session_confirmations (
+      source, node_id, previous_boot_id, selected_boot_id, observed_seq, observed_received_at, confirmed_at,
+      actor, evidence, retired_boots_json
+    ) VALUES ('REAL', 'B', 'previous-boot', 'old-active', 18, ?, ?, 'fixture', 'serial fixture', '[]')`).run(START, START);
+    const legacyMessage = telemetry({bootId: 'old-active', seq: 18});
+    legacy.prepare(`INSERT INTO telemetry_samples (
+      source, node_id, boot_id, seq, feedback_lux, quality_json, payload_json, received_at, retained, metadata_known
+    ) VALUES ('REAL', 'B', 'old-active', 18, ?, ?, ?, ?, 0, 1)`)
+      .run(legacyMessage.data.feedbackLux, JSON.stringify(legacyMessage.quality), JSON.stringify(legacyMessage), START);
+    legacy.close();
+    legacy = null;
+
+    storage = new SqliteStorage(databasePath);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
+    assert.equal(storage.listTelemetry('B')[0].seq, 18);
+    assert.equal(storage.database.prepare('SELECT status FROM boot_sessions WHERE boot_id = ?').get('old-active').status, 'active');
+    assert.equal(storage.database.prepare('SELECT evidence FROM session_confirmations').get().evidence, 'serial fixture');
+    const chambers = storage.database.prepare(`
+      SELECT chamber_code, source, owner_user_id, claim_hash, binding_revision FROM chambers ORDER BY source
+    `).all().map(row => [row.chamber_code, row.source, row.owner_user_id, row.claim_hash, row.binding_revision]);
+    assert.deepEqual(chambers, [['SS-CHAMBER-B01', 'REAL', null, null, 1], ['SS-DEMO-B01', 'SIM', null, null, 1]]);
+    assert.throws(() => storage.database.prepare('INSERT INTO plants (user_id, plant_name, species, updated_at) VALUES (?, ?, ?, ?)')
+      .run('missing-user', '苗', '绿萝', START), /FOREIGN KEY constraint failed/);
+    storage.close();
+    storage = null;
+
+    storage = new SqliteStorage(databasePath);
+    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM chambers').get().n, 2);
+    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM session_confirmations').get().n, 1);
   } finally {
     legacy?.close();
     storage?.close();

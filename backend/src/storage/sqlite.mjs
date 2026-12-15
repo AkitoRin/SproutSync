@@ -14,7 +14,9 @@ const MIGRATIONS = Object.freeze([
   [1, '001_initial.sql'],
   [2, '002_receipts_and_observed_sessions.sql'],
   [3, '003_candidate_boot_sessions.sql'],
-  [4, '004_session_confirmations.sql']
+  [4, '004_session_confirmations.sql'],
+  [5, '005_auth_chambers_care_profiles.sql'],
+  [6, '006_qr_web_login.sql']
 ].map(([version, filename]) => ({
   version,
   sql: readFileSync(fileURLToPath(new URL('../../database/migrations/' + filename, import.meta.url)), 'utf8')
@@ -517,6 +519,44 @@ export class SqliteStorage {
     return {...historyRow(result), ...observationFlags(row, options, row.bootId === observedBootId)};
   }
 
+  /** 花盆姿态由 C 的独立事件更新，最近有效姿态持续到下一次转换或 C 失去近期有效观测。 */
+  getPotTiltState(options = {}) {
+    const row = this.database.prepare(`
+      SELECT pose.boot_id AS bootId, pose.seq, pose.event_code AS eventCode, pose.received_at AS eventAt,
+             device.last_seen_at AS receivedAt, latest.metadata_known AS metadataKnown, latest.retained,
+             json_extract(latest.canonical_payload, '$.quality.imu') AS imu,
+             EXISTS (SELECT 1 FROM boot_sessions AS candidate
+                     WHERE candidate.source = pose.source AND candidate.node_id = pose.node_id
+                       AND candidate.status = 'candidate') AS sessionConflict,
+             EXISTS (SELECT 1 FROM message_conflicts AS conflict
+                     WHERE conflict.source = pose.source AND conflict.node_id = pose.node_id
+                       AND conflict.boot_id = pose.boot_id AND conflict.seq = pose.seq) AS eventConflict
+      FROM device_events AS pose
+      JOIN boot_sessions AS active ON active.source = pose.source AND active.node_id = pose.node_id
+        AND active.boot_id = pose.boot_id AND active.status = 'active'
+      JOIN devices AS device ON device.source = pose.source AND device.node_id = pose.node_id
+        AND device.last_boot_id = pose.boot_id
+      JOIN message_receipts AS latest ON latest.source = device.source AND latest.node_id = device.node_id
+        AND latest.boot_id = device.last_boot_id AND latest.seq = device.last_seq
+      WHERE pose.source = ? AND pose.node_id = 'C' AND pose.metadata_known = 1 AND pose.retained = 0
+        AND pose.event_code IN ('POT_TIPPED', 'POT_UPRIGHT')
+        AND json_extract(pose.quality_json, '$.imu') = 'ok'
+        AND json_type(pose.payload_json, '$.data.pitchDeg') IN ('integer', 'real')
+        AND json_type(pose.payload_json, '$.data.rollDeg') IN ('integer', 'real')
+        AND pose.seq > COALESCE((SELECT confirmation.observed_seq FROM session_confirmations AS confirmation
+                                 WHERE confirmation.source = pose.source AND confirmation.node_id = pose.node_id
+                                   AND confirmation.selected_boot_id = pose.boot_id
+                                 ORDER BY confirmation.id DESC LIMIT 1), -1)
+      ORDER BY pose.seq DESC LIMIT 1
+    `).get(sourceOption(options));
+    if (!row) return null;
+    const {bootId, seq, eventCode, eventAt, receivedAt, imu, eventConflict} = row;
+    const reportedState = eventCode === 'POT_TIPPED' ? 'TIPPED' : 'UPRIGHT';
+    const fresh = observationFlags(row, options, true).observedFresh &&
+      eventAt <= receivedAt && imu === 'ok' && !eventConflict;
+    return {bootId, seq, eventCode, reportedState, state: fresh ? reportedState : 'UNKNOWN', observedAt: eventAt};
+  }
+
   /** 在 SQLite 中聚合整个日期窗口，历史图表不受单设备分页上限影响。 */
   listDailyCareTelemetry({source, from, through, dateModifier, soilMin, soilMax}) {
     return this.database.prepare(`
@@ -556,6 +596,44 @@ export class SqliteStorage {
              OR upper(trim(json_extract(payload_json, '$.data.faultCode'))) NOT IN ('', 'NONE'))
       ORDER BY receivedAt
     `).iterate(...range, ...range);
+  }
+
+  /** 按源和节点利用历史索引取最近记录，再合并限定条数。 */
+  listConsoleRecords({source, from, through, limit, includeTelemetry = false}) {
+    const identity = sourceOption({source});
+    const after = from === undefined ? '' : utcTimestamp(from);
+    const before = utcTimestamp(through);
+    const allNodes = Object.keys(NODE_ROLES);
+    const kinds = [
+      {kind: 'event', table: 'device_events', nodes: allNodes, code: 'event_code'},
+      {kind: 'state', table: 'state_history', nodes: ['B', 'C'], code: 'NULL'}
+    ];
+    if (includeTelemetry) {
+      kinds.push({kind: 'telemetry', table: 'telemetry_samples', nodes: allNodes, code: 'NULL', data: `
+        COALESCE(json_extract(payload_json, '$.data'), json_object('lux', lux, 'feedbackLux', feedback_lux,
+          'soilRaw', soil_raw, 'soilMoisturePct', soil_pct, 'temperatureC', temperature_c,
+          'humidityPct', humidity_pct, 'pitchDeg', pitch_deg, 'rollDeg', roll_deg))
+      `});
+    }
+
+    const records = [];
+    for (const {kind, table, nodes, code, data = "json_extract(payload_json, '$.data')"} of kinds) {
+      const latest = this.database.prepare(`
+        SELECT id, source, node_id AS nodeId, boot_id AS bootId, seq, received_at AS receivedAt,
+          ${code} AS eventCode, ${data} AS dataJson, quality_json AS qualityJson, retained
+        FROM ${table}
+        WHERE source = ? AND node_id = ? AND received_at BETWEEN ? AND ?
+        ORDER BY received_at DESC, id DESC LIMIT ?
+      `);
+      for (const node of nodes) {
+        for (const row of latest.all(identity, node, after, before, limit)) records.push({...row, kind});
+      }
+    }
+    return records.sort((left, right) => right.receivedAt.localeCompare(left.receivedAt) ||
+      left.kind.localeCompare(right.kind) || right.id - left.id).slice(0, limit)
+      .map(({id, kind, dataJson, qualityJson, retained, ...record}) => ({
+        ...record, id: `${kind}:${id}`, kind, data: JSON.parse(dataJson), quality: JSON.parse(qualityJson), retained: retainedValue(retained)
+      }));
   }
 
   close() { this.database.close(); }

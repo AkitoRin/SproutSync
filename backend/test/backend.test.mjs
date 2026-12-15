@@ -14,6 +14,7 @@ import {createApp} from '../src/app.mjs';
 import {loadConfig, PROJECT_ROOT, INBOUND_SUBSCRIPTIONS} from '../src/config.mjs';
 import {createMqttIngress, validateIncomingPayload} from '../src/mqtt-ingress.mjs';
 import {SqliteStorage} from '../src/storage/sqlite.mjs';
+import {createConsoleService} from '../src/v1/console.mjs';
 
 const fixture = name => JSON.parse(readFileSync(
   fileURLToPath(new URL(`../../contract/mqtt-v1/fixtures/${name}`, import.meta.url)), 'utf8'
@@ -158,5 +159,65 @@ test('Fastify health distinguishes a running HTTP app from a connected/subscribe
       ok: true, mqttConnected: false, subscriptionsReady: false, mqttError: null, commandHandling: 'disabled'
     });
     assert.deepEqual((await app.inject('/devices')).json(), []);
+  } finally { await app.close(); }
+});
+
+
+test('C pot events drive a separate live posture, respecting source, sequence and boot confirmation', async () => {
+  const storage = new SqliteStorage(':memory:');
+  let now = Date.parse('2026-12-15T08:00:00Z');
+  const app = await createApp({storage, startMqtt: false, clock: () => now});
+  const save = (kind, seq, data, {bootId = 'sim-tilt-one', imu = 'ok', retain = false} = {}) => {
+    const topic = 'sproutsync/v1/' + kind + '/C';
+    const message = {schemaVersion: 1, senderId: 'C', source: 'SIM', kind, bootId, seq,
+      uptimeMs: seq * 1000, quality: {imu}, data};
+    assert.equal(validateIncomingPayload(topic, JSON.stringify(message)).ok, true);
+    storage.saveValidMessage(topic, message, new Date(now).toISOString(), {retain});
+  };
+  const consoleService = createConsoleService({
+    config: loadConfig({}), repository: storage, store: {getCareProfile: () => null},
+    chambers: {current: () => ({chamber: {source: 'SIM'}})}, clock: () => now,
+    getHealth: () => ({ok: true, mqttConnected: false, subscriptionsReady: false, commandHandling: 'disabled'})
+  });
+  const alerts = () => consoleService.overview({user: {id: 'test'}, authMethod: 'PASSWORD'}).alerts.map(alert => alert.code);
+  const potTilt = async () => {
+    const response = await app.inject('/devices?source=SIM');
+    assert.equal(response.statusCode, 200);
+    return response.json().find(device => device.nodeId === 'C').potTilt;
+  };
+  const tipped = {eventCode: 'POT_TIPPED', pitchDeg: 60, rollDeg: 0};
+  const upright = {eventCode: 'POT_UPRIGHT', pitchDeg: 1, rollDeg: 0};
+  try {
+    save('state', 1, {coverState: 'CLOSED'});
+    save('event', 3, tipped);
+    assert.equal((await potTilt()).state, 'TIPPED');
+    assert.ok(alerts().includes('POT_TIPPED'));
+    assert.deepEqual((await app.inject('/devices')).json(), []);
+
+    save('event', 2, upright);
+    save('event', 30, upright, {retain: true});
+    assert.equal((await potTilt()).state, 'TIPPED');
+    assert.equal(JSON.parse((await app.inject('/devices/C/state?source=SIM')).json().payloadJson).data.coverState, 'CLOSED');
+
+    now += 31_000;
+    assert.equal((await potTilt()).state, 'UNKNOWN');
+    assert.ok(alerts().includes('POT_TILT_UNCONFIRMED'));
+    save('telemetry', 4, {pitchDeg: 60, rollDeg: 0});
+    assert.equal((await potTilt()).state, 'TIPPED');
+    save('telemetry', 5, {pitchDeg: null, rollDeg: null}, {imu: 'invalid'});
+    assert.equal((await potTilt()).state, 'UNKNOWN');
+    save('event', 6, upright);
+    assert.equal((await potTilt()).state, 'UPRIGHT');
+    assert.equal(alerts().some(code => code.startsWith('POT_')), false);
+
+    save('event', 1, tipped, {bootId: 'sim-tilt-two'});
+    assert.equal((await potTilt()).state, 'UNKNOWN');
+    assert.equal(storage.confirmObservedSession('C', 'sim-tilt-two', {
+      source: 'SIM', expectedActiveBootId: 'sim-tilt-one', expectedSeq: 1,
+      actor: 'test', evidence: 'SIM test', confirmedAt: now
+    }).confirmed, true);
+    assert.equal(await potTilt(), null);
+    save('event', 2, tipped, {bootId: 'sim-tilt-two'});
+    assert.equal((await potTilt()).state, 'TIPPED');
   } finally { await app.close(); }
 });

@@ -59,9 +59,13 @@ function dailyGuard(nodes, endOfWindow, maxAgeMs) {
   return {score, note: notes.join('，')};
 }
 
-export function careAnalytics(repository, {days = 7, source = 'REAL', now, maxAgeMs}) {
+export function careDateWindow(now, days) {
   const today = Math.floor((now + CHINA_OFFSET_MS) / DAY_MS) * DAY_MS - CHINA_OFFSET_MS;
-  const from = today - (days - 1) * DAY_MS;
+  return {today, from: today - (days - 1) * DAY_MS};
+}
+
+export function careAnalytics(repository, {days = 7, source = 'REAL', now, maxAgeMs}) {
+  const {today, from} = careDateWindow(now, days);
   const range = {source, from, through: now};
   const readings = new Map(repository.listDailyCareTelemetry({
     ...range, dateModifier: `+${CHINA_OFFSET_HOURS} hours`, soilMin: SOIL_MIN, soilMax: SOIL_MAX

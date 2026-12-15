@@ -13,13 +13,13 @@ export function hasStateFault({safetyMode, faultCode}) {
   return safetyMode === 'FAULT' || Boolean(code && code !== 'NONE');
 }
 
-function lightAdvice({A, B}) {
+function lightAdvice({A, B}, targetLux = LIGHT_TARGET_LUX) {
   const lux = A?.data.lux ?? B?.data.feedbackLux;
   if (lux == null) {
     return {badge: '暂无有效读数', summary: '当前没有可靠的光照样本。', action: '检查 A 或 B 节点的光照上报。'};
   }
   const reference = A?.data.lux != null ? 'A 节点采集' : 'B 节点参考';
-  const low = lux < LIGHT_TARGET_LUX;
+  const low = lux < targetLux;
   return {
     badge: `${Math.round(lux)} lx · ${low ? '偏柔和' : '达到光照参考值'}`,
     summary: `${reference}照度约 ${Math.round(lux)} lx。`,
@@ -27,7 +27,7 @@ function lightAdvice({A, B}) {
   };
 }
 
-function waterAdvice(A) {
+function waterAdvice(A, dryThreshold = SOIL_MIN) {
   const soil = A?.data.soilMoisturePct;
   if (soil == null) {
     const missing = A?.quality.soil === 'not_installed';
@@ -37,11 +37,11 @@ function waterAdvice(A) {
       action: '先观察盆土湿度和排水情况，水泵须遵守节点 B 的本地保护。'
     };
   }
-  const status = soil < SOIL_MIN ? '偏干' : soil > SOIL_MAX ? '偏湿' : '舒适';
+  const status = soil < dryThreshold ? '偏干' : soil > SOIL_MAX ? '偏湿' : '舒适';
   return {
     badge: `${Math.round(soil)}% · ${status}`,
-    summary: `当前有效土壤湿度约 ${Math.round(soil)}%，参考舒适区为 ${SOIL_MIN}%–${SOIL_MAX}%。`,
-    action: soil < SOIL_MIN ? '先查看盆土和排水，再按节点 B 的本地保护条件评估补水。' : '暂缓额外补水，继续观察盆土。'
+    summary: `当前有效土壤湿度约 ${Math.round(soil)}%，参考舒适区为 ${dryThreshold}%–${SOIL_MAX}%。`,
+    action: soil < dryThreshold ? '先查看盆土和排水，再按节点 B 的本地保护条件评估补水。' : '暂缓额外补水，继续观察盆土。'
   };
 }
 
@@ -60,7 +60,9 @@ function guardAdvice({state, coverState}) {
 }
 
 export function localAdvice(context) {
-  const readings = [lightAdvice(context.telemetry), waterAdvice(context.telemetry.A), guardAdvice(context)];
+  const {luxLowThreshold, soilDryThresholdPct} = context.careProfile?.values ?? {};
+  const readings = [lightAdvice(context.telemetry, luxLowThreshold),
+    waterAdvice(context.telemetry.A, soilDryThresholdPct), guardAdvice(context)];
   const cards = ADVICE_CARDS.map((card, index) => ({...card, ...readings[index]}));
   const mode = context.source === 'SIM' ? '模拟观测' : '近期观测';
   return {
