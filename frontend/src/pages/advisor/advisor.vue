@@ -90,6 +90,7 @@ import * as motion from '@/utils/motion.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
 import * as advisor from '@/utils/advisor.js'
+import { emptyLiveSensor } from '@/api/live.js'
 import { fetchAiAdviceService, sendAiChatService } from '@/api/services.js'
 
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
@@ -98,15 +99,16 @@ export default {
 	name: 'advisor-page',
 	components: { UiIcon },
 	data() {
+		const sensor = emptyLiveSensor()
 		return {
 			plant: profile.DEFAULT_PROFILE,
-			sensor: mock.MOCK.sensor,
+			sensor,
 			weather: null,
-			isReal: false,
+			isReal: true,
 			reduceMotion: false,
 			loadingAdvice: false,
 			sending: false,
-			report: advisor.buildAdvisorReport(mock.MOCK.sensor, '沐芽', false),
+			report: advisor.buildAdvisorReport(sensor, profile.DEFAULT_PROFILE.name, true),
 			quickQuestions: advisor.QUICK_QUESTIONS,
 			messages: [],
 			inputText: ''
@@ -115,15 +117,6 @@ export default {
 	onShow() {
 		motion.sync(this)
 		this.plant = profile.getProfile()
-		const cached = uni.getStorageSync('sproutsync_active_snapshot')
-		if (cached && cached.sensor) {
-			this.sensor = cached.sensor
-			this.weather = cached.weather || null
-			this.isReal = !!cached.isReal
-		} else {
-			this.sensor = mock.getSnapshot().sensor
-			this.isReal = false
-		}
 		if (!this.messages.length) {
 			this.messages.push({
 				id: 'welcome',
@@ -134,6 +127,17 @@ export default {
 		this.refreshAdvice(false)
 	},
 	methods: {
+		syncObservation() {
+			this.isReal = profile.getConnectionPrefs().dataMode === 'real'
+			const cached = uni.getStorageSync('sproutsync_active_snapshot')
+			const sameMode = cached?.isReal === this.isReal
+			this.weather = sameMode ? (cached.weather || null) : null
+			if (this.isReal) {
+				this.sensor = sameMode && cached.sensor && cached.expiresAt > Date.now() ? cached.sensor : emptyLiveSensor()
+			} else {
+				this.sensor = sameMode && cached.sensor ? cached.sensor : mock.getSnapshot().sensor
+			}
+		},
 		toneColor(tone) {
 			if (tone === 'amber') return '#d97706'
 			if (tone === 'sky') return '#0a66d6'
@@ -142,6 +146,7 @@ export default {
 		},
 		async refreshAdvice(showToast) {
 			if (this.loadingAdvice) return
+			this.syncObservation()
 			this.loadingAdvice = true
 			try {
 				this.report = await fetchAiAdviceService({
@@ -170,6 +175,7 @@ export default {
 		async ask(question) {
 			const q = String(question || '').trim()
 			if (!q || this.sending) return
+			this.syncObservation()
 			haptics.tapLight()
 			const now = Date.now()
 			this.messages.push({ id: 'u-' + now, role: 'user', text: q })

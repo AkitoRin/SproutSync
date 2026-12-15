@@ -1,33 +1,67 @@
 <template>
-	<view class="dewy-canvas lab-page" :class="{ 'reduce-motion': reduceMotion }">
+	<view class="dewy-canvas lab-page" :class="{ 'reduce-motion': reduceMotion }" @click="closeDemoHelp">
 		<view class="content">
 			<view class="lab-banner glass-card">
 				<view class="lab-banner-ico">
 					<ui-icon name="cpu" :size="34" color="#1f9d62" />
 				</view>
 				<view class="lab-banner-body">
-					<text class="lab-banner-title">设备状态与场景实验室</text>
-					<text class="lab-banner-sub">仅面向开发者、硬件联调与现场演示，普通养护无需操作。</text>
+					<text class="lab-banner-title">设备状态与实验室</text>
 				</view>
 			</view>
 
-			<!-- 一、数据源与后端连线（H5 + 微信小程序双端通用） -->
-			<view class="section-title">实机连线配置（全端通用）</view>
+			<view class="section-title">实机连线配置与三板实时状态</view>
 			<view class="panel glass-card">
-				<view class="mode-row">
-					<text class="row-label">首页数据源模式</text>
-					<view class="mode-seg">
-						<view
-							class="mode-btn"
-							:class="{ active: dataMode === 'demo' }"
-							@click="setDataMode('demo')"
-						>演示预览</view>
-						<view
-							class="mode-btn"
-							:class="{ active: dataMode === 'real' }"
-							@click="setDataMode('real')"
-						>实时连线</view>
+				<view class="preview-row">
+					<text class="row-label">开启演示预览</text>
+					<!-- #ifdef H5 -->
+					<view
+						class="preview-help-trigger"
+						:class="{ 'hover-dismissed': helpHoverDismissed }"
+						role="button"
+						tabindex="0"
+						aria-label="演示预览说明"
+						:aria-expanded="demoHelpOpen"
+						@mousedown="beginDemoHelpPress"
+						@touchstart="beginDemoHelpPress"
+						@mouseleave="helpHoverDismissed = false"
+						@click.stop="toggleDemoHelp"
+						@keydown.enter.stop.prevent="toggleDemoHelp"
+						@keydown.space.stop.prevent="toggleDemoHelp"
+						@longpress.stop="openDemoHelpOnLongPress"
+					>
+						<text class="preview-help-icon">?</text>
 					</view>
+					<!-- #endif -->
+					<!-- #ifndef H5 -->
+					<view
+						class="preview-help-trigger"
+						aria-role="button"
+						aria-label="演示预览说明"
+						@touchstart="beginDemoHelpPress"
+						@click.stop="toggleDemoHelp"
+						@longpress.stop="openDemoHelpOnLongPress"
+					>
+						<text class="preview-help-icon">?</text>
+					</view>
+					<!-- #endif -->
+					<view
+						class="ios-switch preview-switch"
+						:class="{ 'is-on': isDemoMode }"
+						role="switch"
+						aria-label="开启演示预览"
+						:aria-checked="isDemoMode"
+						@click="toggleDemoPreview"
+					>
+						<view class="ios-switch-thumb"></view>
+					</view>
+					<view class="preview-tip" :class="{ 'is-visible': demoHelpOpen }" @click.stop>
+						<text>使用 Mock 数据用来无硬件模拟小程序展示功能，并非真实数据！</text>
+					</view>
+				</view>
+
+				<view v-if="isDemoMode" class="preview-notice">
+					当前已开启 Mock 演示预览，首页与记录页展示模拟数据，并非真实硬件读数
 				</view>
 
 				<view class="preset-row">
@@ -59,47 +93,32 @@
 
 				<view v-if="realError" class="err-box">{{ realError }}</view>
 
-				<template v-if="liveOverview">
-					<view class="status-line">
-						<text class="row-label">后端 MQTT 状态</text>
-						<text class="status-chip" :class="liveOverview.ready ? 'ok' : 'warn'">
-							{{ liveOverview.ready ? '已连接并订阅' : '未就绪' }}
-						</text>
-					</view>
+				<view class="status-line">
+					<text class="row-label">后端 MQTT 状态</text>
+					<text class="status-chip" :class="liveOverview?.ready ? 'ok' : 'warn'">{{ brokerStatus }}</text>
+				</view>
 
-					<!-- 三板实时读数卡片 -->
-					<view class="nodes-grid">
-						<view class="node-box">
-							<view class="node-head">
-								<text class="node-id">节点 A</text>
-								<text class="node-role">环境采集</text>
-							</view>
-							<text class="node-val num-tabular">{{ formatVal(liveOverview.nodes.A.latest?.lux, ' lx') }}</text>
-							<text class="node-meta">{{ sampleMeta(liveOverview.nodes.A.latest) }}</text>
-						</view>
-
-						<view class="node-box">
-							<view class="node-head">
-								<text class="node-id">节点 B</text>
-								<text class="node-role">执行安全</text>
-							</view>
-							<text class="node-val num-tabular">{{ formatVal(liveOverview.nodes.B.latest?.feedbackLux, ' lx') }}</text>
-							<text class="node-meta">{{ sampleMeta(liveOverview.nodes.B.latest) }}</text>
-						</view>
-
-						<view class="node-box node-box--full">
-							<view class="node-head">
-								<text class="node-id">节点 C</text>
-								<text class="node-role">舱盖保护</text>
-								<text class="cover-pill">{{ coverSummary }}</text>
-							</view>
-							<text class="node-val num-tabular">
-								俯仰 {{ formatVal(liveOverview.nodes.C.latest?.pitchDeg, '°') }} · 横滚 {{ formatVal(liveOverview.nodes.C.latest?.rollDeg, '°') }}
+				<view class="nodes-grid">
+					<view
+						v-for="card in nodeCards"
+						:key="card.id"
+						class="node-box"
+						:class="{ 'node-box--full': card.id === 'C', 'node-box--offline': !card.online }"
+					>
+						<view class="node-head">
+							<text class="node-id">节点 {{ card.id }}</text>
+							<text class="node-role">{{ card.role }}</text>
+							<text class="status-chip node-status" :class="card.online ? 'ok' : 'off'">
+								{{ card.online ? '在线' : '离线' }}
 							</text>
-							<text class="node-meta">{{ sampleMeta(liveOverview.nodes.C.latest) }}</text>
 						</view>
+						<view class="node-reading">
+							<text class="node-val num-tabular">{{ card.value }}</text>
+							<text v-if="card.id === 'C' && card.online" class="cover-pill">{{ coverSummary }}</text>
+						</view>
+						<text class="node-meta">{{ card.meta }}</text>
 					</view>
-				</template>
+				</view>
 
 				<view class="btn btn--ghost refresh-btn" hover-class="btn-press" @click="refreshLive(true)">
 					<ui-icon name="refresh" :size="26" color="#147347" />
@@ -107,54 +126,54 @@
 				</view>
 			</view>
 
-			<!-- 二、演示场景演练台（仅演示预览模式生效） -->
-			<view class="section-title">演示场景演练台</view>
-			<view class="panel glass-card">
-				<view class="sub-label">切换植物演示情绪</view>
-				<view class="state-pills">
-					<view
-						v-for="item in states"
-						:key="item.key"
-						class="state-pill"
-						:class="{ active: current === item.key }"
-						hover-class="btn-press"
-						@click="onSelectState(item.key)"
-					>
-						<ui-icon :name="item.icon" :size="26" :color="current === item.key ? '#ffffff' : '#3c5447'" />
-						<text>{{ item.label }}</text>
+			<template v-if="isDemoMode">
+				<view class="section-title">演示场景演练台</view>
+				<view class="panel glass-card">
+					<view class="sub-label">切换植物演示情绪</view>
+					<view class="state-pills">
+						<view
+							v-for="item in states"
+							:key="item.key"
+							class="state-pill"
+							:class="{ active: current === item.key }"
+							hover-class="btn-press"
+							@click="onSelectState(item.key)"
+						>
+							<ui-icon :name="item.icon" :size="26" :color="current === item.key ? '#ffffff' : '#3c5447'" />
+							<text>{{ item.label }}</text>
+						</view>
+					</view>
+
+					<view class="derive-box">
+						<view class="derive-row">
+							<text class="row-label">派生情绪</text>
+							<text class="derive-val">{{ derivedLabel }}</text>
+						</view>
+						<view class="derive-row">
+							<text class="row-label">浇水按钮裁决</text>
+							<text class="derive-val" :class="waterBtn.enabled ? 'ok' : 'off'">
+								{{ waterBtn.enabled ? '允许发起' : '安全拦截' }}
+							</text>
+						</view>
+						<view v-if="!waterBtn.enabled" class="derive-reason">{{ waterBtn.reason }}</view>
+					</view>
+
+					<view class="sim-actions">
+						<view class="sim-chip" hover-class="btn-press" @click="onCycleSoil">轮换土壤状态</view>
+						<view class="sim-chip" hover-class="btn-press" @click="onCycleStage">轮换成长阶段</view>
+						<view class="sim-chip" hover-class="btn-press" @click="onCycleWeather">轮换天气</view>
+						<view class="sim-chip" hover-class="btn-press" @click="onTriggerTilt">演示盆栽倾倒</view>
 					</view>
 				</view>
 
-				<view class="derive-box">
-					<view class="derive-row">
-						<text class="row-label">派生情绪</text>
-						<text class="derive-val">{{ derivedLabel }}</text>
-					</view>
-					<view class="derive-row">
-						<text class="row-label">浇水按钮裁决</text>
-						<text class="derive-val" :class="waterBtn.enabled ? 'ok' : 'off'">
-							{{ waterBtn.enabled ? '允许发起' : '安全拦截' }}
-						</text>
-					</view>
-					<view v-if="!waterBtn.enabled" class="derive-reason">{{ waterBtn.reason }}</view>
+				<view class="section-title">当前演示覆盖快照</view>
+				<view class="json-card glass-card">
+					<text class="mono json-text">{{ presetJson }}</text>
 				</view>
-
-				<view class="sim-actions">
-					<view class="sim-chip" hover-class="btn-press" @click="onCycleSoil">轮换土壤状态</view>
-					<view class="sim-chip" hover-class="btn-press" @click="onCycleStage">轮换成长阶段</view>
-					<view class="sim-chip" hover-class="btn-press" @click="onCycleWeather">轮换天气</view>
-					<view class="sim-chip" hover-class="btn-press" @click="onTriggerTilt">演示盆栽倾倒</view>
-				</view>
-			</view>
-
-			<!-- 覆盖数据检查 -->
-			<view class="section-title">当前演示覆盖快照</view>
-			<view class="json-card glass-card">
-				<text class="mono json-text">{{ presetJson }}</text>
-			</view>
+			</template>
 
 			<view class="bottom-actions">
-				<view class="btn btn--ghost" hover-class="btn-press" @click="onReset">重置演示</view>
+				<view v-if="isDemoMode" class="btn btn--ghost" hover-class="btn-press" @click="onReset">重置演示</view>
 				<view class="btn btn--primary" hover-class="btn-press" @click="goHome">返回首页</view>
 			</view>
 		</view>
@@ -164,15 +183,17 @@
 <script>
 import * as mock from '@/utils/mock.js'
 import * as state from '@/utils/state.js'
+import { clockTime, qualityLabel } from '@/utils/format.js'
 import * as motion from '@/utils/motion.js'
 import * as weather from '@/utils/weather.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
-import { fetchLiveOverview } from '@/api/live.js'
+import { expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
 
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 
 const STORAGE_KEY = 'sproutsync_debug_override'
+const NODE_ROLES = { A: '环境采集', B: '执行安全', C: '舱盖保护' }
 
 const PRESETS = {
 	happy: {
@@ -211,7 +232,9 @@ export default {
 	data() {
 		return {
 			backendPresets: profile.BACKEND_PRESETS,
-			dataMode: 'demo',
+			dataMode: 'real',
+			demoHelpOpen: false,
+			helpHoverDismissed: false,
 			baseUrl: 'http://127.0.0.1:3000',
 			autoRefresh: true,
 			liveOverview: null,
@@ -227,10 +250,38 @@ export default {
 		}
 	},
 	computed: {
+		isDemoMode() {
+			return this.dataMode === 'demo'
+		},
+		brokerStatus() {
+			if (this.realError) return '服务断连'
+			if (!this.liveOverview) return '等待连接'
+			return this.liveOverview.ready ? '已连接并订阅' : '未就绪'
+		},
+		nodeCards() {
+			const live = this.liveOverview
+			return Object.entries(NODE_ROLES).map(([id, role]) => {
+				const node = live?.nodes[id]
+				const online = node?.online === true
+				const reading = online ? live.sensor : node?.latest
+				const time = clockTime(node?.lastSeenAt)
+				let value = '未上电 / 无数据'
+				if (online || node?.hasHistory) {
+					if (id === 'A') value = this.formatVal(reading?.lux, ' lx')
+					if (id === 'B') value = this.formatVal(reading?.feedbackLux, ' lx')
+					if (id === 'C') {
+						value = `俯仰 ${this.formatVal(reading?.pitchDeg, '°')} · 横滚 ${this.formatVal(reading?.rollDeg, '°')}`
+					}
+				}
+				let meta = this.realError ? '暂未连上后端' : '等待设备上报'
+				if (online) meta = time ? `最近上报 ${time}` : '已观测到设备上报'
+				if (!online && node?.hasHistory) meta = `离线 · 末次上报 ${time || '时间未知'}`
+				return { id, role, online, value, meta }
+			})
+		},
 		coverSummary() {
-			const c = this.liveOverview && this.liveOverview.nodes && this.liveOverview.nodes.C
-			if (!c || !c.rawCover) return '暂无状态'
-			return c.rawCover + (c.staleCover ? '（已过期）' : '')
+			const cover = this.liveOverview?.sensor.coverState
+			return { CLOSED: '舱盖闭合', OPEN: '舱盖打开' }[cover] || '舱盖待确认'
 		}
 	},
 	onLoad() {
@@ -239,15 +290,16 @@ export default {
 		this.dataMode = prefs.dataMode
 		this.baseUrl = prefs.baseUrl
 		this.autoRefresh = prefs.autoRefresh !== false
-		const saved = uni.getStorageSync(STORAGE_KEY) || {}
-		this.renderOverride(saved)
+		if (this.isDemoMode) this.renderOverride(uni.getStorageSync(STORAGE_KEY) || {})
 	},
 	onShow() {
 		motion.sync(this)
+		this.liveOverview = expireLiveOverview(this.liveOverview)
 		this.refreshLive(false)
 		this.restartTimer()
 	},
 	onHide() {
+		this.closeDemoHelp()
 		this.stopTimer()
 	},
 	onUnload() {
@@ -256,11 +308,10 @@ export default {
 	methods: {
 		restartTimer() {
 			this.stopTimer()
-			if (this.autoRefresh) {
-				this._timer = setInterval(() => {
-					this.refreshLive(false)
-				}, 3000)
-			}
+			this._timer = setInterval(() => {
+				this.liveOverview = expireLiveOverview(this.liveOverview)
+				if (this.autoRefresh) this.refreshLive(false)
+			}, 3000)
 		},
 		stopTimer() {
 			if (this._timer) {
@@ -268,24 +319,55 @@ export default {
 				this._timer = null
 			}
 		},
-		setDataMode(mode) {
+		beginDemoHelpPress() {
+			this._helpLongPressed = false
+		},
+		openDemoHelpOnLongPress() {
+			this._helpLongPressed = true
+			this.demoHelpOpen = true
+		},
+		toggleDemoHelp() {
+			if (this._helpLongPressed) {
+				this._helpLongPressed = false
+				return
+			}
+			if (this.demoHelpOpen) {
+				this.closeDemoHelp()
+			} else {
+				this.demoHelpOpen = true
+			}
+		},
+		closeDemoHelp() {
+			if (this.demoHelpOpen) this.helpHoverDismissed = true
+			this.demoHelpOpen = false
+		},
+		toggleDemoPreview() {
 			haptics.tapLight()
+			const mode = this.isDemoMode ? 'real' : 'demo'
 			this.dataMode = mode
 			profile.saveConnectionPrefs({ dataMode: mode, dataModeManual: true })
-			uni.showToast({
-				title: mode === 'real' ? '已切至实时连线模式' : '已切至演示预览模式',
-				icon: 'none'
-			})
-			if (mode === 'real') this.refreshLive(false)
+			if (this.isDemoMode) {
+				this.renderOverride(uni.getStorageSync(STORAGE_KEY) || {})
+			} else {
+				this.refreshLive(false)
+			}
 		},
 		selectPresetUrl(url) {
 			haptics.tapLight()
 			this.baseUrl = url
-			profile.saveConnectionPrefs({ baseUrl: url })
+			this.saveUrl()
 			this.refreshLive(true)
 		},
 		saveUrl() {
-			profile.saveConnectionPrefs({ baseUrl: this.baseUrl })
+			const previousUrl = profile.getConnectionPrefs().baseUrl
+			const current = profile.saveConnectionPrefs({ baseUrl: this.baseUrl.trim() || previousUrl })
+			this.baseUrl = current.baseUrl
+			if (current.baseUrl !== previousUrl) {
+				this._liveRequest = null
+				this.liveOverview = null
+				this.realLoading = false
+				this.realError = ''
+			}
 		},
 		saveAndRefresh() {
 			haptics.tapLight()
@@ -300,33 +382,32 @@ export default {
 		},
 		async refreshLive(showFeedback) {
 			if (this.realLoading) return
+			const request = {}
+			this._liveRequest = request
 			this.realLoading = true
-			this.realError = ''
 			try {
-				this.liveOverview = await fetchLiveOverview({
+				const overview = await fetchLiveOverview({
 					source: 'REAL',
 					limit: 5,
-					baseUrl: this.baseUrl
+					baseUrl: profile.getConnectionPrefs().baseUrl
 				})
+				if (this._liveRequest !== request) return
+				this.liveOverview = overview
+				this.realError = ''
 				if (showFeedback) {
 					haptics.tapLight()
 					uni.showToast({ title: '已获取最新实机数据', icon: 'none', duration: 1200 })
 				}
 			} catch (e) {
+				if (this._liveRequest !== request) return
+				this.liveOverview = null
 				this.realError = '连接失败：' + ((e && e.message) || '请确认后端服务已启动，微信小程序需在本地设置勾选「不校验合法域名」')
 			} finally {
-				this.realLoading = false
+				if (this._liveRequest === request) this.realLoading = false
 			}
 		},
 		formatVal(val, unit) {
 			return Number.isFinite(val) ? Number(val).toFixed(2) + unit : '—'
-		},
-		sampleMeta(sample) {
-			if (!sample) return '暂无 REAL 上报'
-			const d = new Date(sample.receivedAt)
-			const pad = (n) => (n < 10 ? '0' + n : '' + n)
-			const time = isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-			return `REAL · seq ${sample.seq} · ${time}`
 		},
 		renderOverride(override) {
 			const sensorOnly = {}
@@ -349,9 +430,6 @@ export default {
 			const preset = Object.assign({}, PRESETS[key] || PRESETS.happy)
 			uni.setStorageSync(STORAGE_KEY, preset)
 			this.renderOverride(preset)
-			if (this.dataMode === 'real') {
-				this.setDataMode('demo')
-			}
 		},
 		onCycleSoil() {
 			haptics.tapLight()
@@ -365,7 +443,7 @@ export default {
 			})
 			uni.setStorageSync(STORAGE_KEY, next)
 			this.renderOverride(next)
-			uni.showToast({ title: '土壤状态：' + nextQ, icon: 'none' })
+			uni.showToast({ title: '土壤状态：' + qualityLabel(nextQ), icon: 'none' })
 		},
 		onCycleStage() {
 			haptics.tapLight()
@@ -385,7 +463,6 @@ export default {
 		onTriggerTilt() {
 			haptics.tapMedium()
 			uni.setStorageSync('sproutsync_tilt', true)
-			this.setDataMode('demo')
 			uni.switchTab({ url: '/pages/index/index' })
 		},
 		onReset() {
@@ -433,7 +510,6 @@ export default {
 }
 .lab-banner-body { flex: 1; }
 .lab-banner-title { font-size: 28rpx; font-weight: 700; color: var(--ink); display: block; }
-.lab-banner-sub { font-size: 22rpx; color: var(--muted); margin-top: 4rpx; display: block; line-height: 1.45; }
 
 .section-title {
 	font-size: 25rpx;
@@ -446,7 +522,6 @@ export default {
 	padding: 24rpx;
 }
 
-.mode-row,
 .auto-row,
 .status-line {
 	display: flex;
@@ -456,23 +531,74 @@ export default {
 }
 .row-label { font-size: 25rpx; color: var(--ink-2); font-weight: 500; }
 
-.mode-seg {
+.preview-row {
+	display: grid;
+	grid-template-columns: auto auto 1fr auto;
+	align-items: center;
+	column-gap: 4rpx;
+	padding-bottom: 8rpx;
+}
+.preview-switch { grid-column: 4; }
+.preview-help-trigger {
+	width: 52rpx;
+	height: 52rpx;
 	display: flex;
-	padding: 4rpx;
-	border-radius: 999rpx;
-	background: rgba(24, 62, 42, 0.08);
+	align-items: center;
+	justify-content: center;
 }
-.mode-btn {
-	padding: 10rpx 22rpx;
-	border-radius: 999rpx;
-	font-size: 22rpx;
+.preview-help-icon {
+	width: 30rpx;
+	height: 30rpx;
+	box-sizing: border-box;
+	border: 1rpx solid #8b9a91;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 20rpx;
 	font-weight: 600;
-	color: var(--muted);
+	color: var(--ink-2);
 }
-.mode-btn.active {
-	background: #ffffff;
-	color: var(--jade-deep);
-	box-shadow: 0 4rpx 10rpx rgba(21, 56, 37, 0.08);
+.preview-tip {
+	display: none;
+	position: relative;
+	grid-column: 1 / -1;
+	margin-top: 8rpx;
+	padding: 16rpx 20rpx;
+	border-radius: 16rpx;
+	background: #234237;
+	box-shadow: 0 6rpx 16rpx rgba(21, 56, 37, 0.14);
+	color: #ffffff;
+	font-size: 23rpx;
+	line-height: 1.55;
+	overflow-wrap: break-word;
+}
+.preview-tip.is-visible { display: block; }
+.preview-tip::before {
+	content: '';
+	position: absolute;
+	top: -6rpx;
+	left: 174rpx;
+	width: 12rpx;
+	height: 12rpx;
+	background: #234237;
+	transform: rotate(45deg);
+}
+/* #ifdef H5 */
+.preview-help-trigger { cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+	.preview-help-trigger:not(.hover-dismissed):hover ~ .preview-tip { display: block; }
+}
+/* #endif */
+.preview-notice {
+	margin: 6rpx 0 14rpx;
+	padding: 14rpx 18rpx;
+	border-radius: 16rpx;
+	background: var(--amber-soft);
+	color: var(--amber-deep);
+	font-size: 23rpx;
+	font-weight: 600;
+	line-height: 1.5;
 }
 
 .preset-row {
@@ -539,6 +665,7 @@ export default {
 }
 .status-chip.ok { color: var(--jade-deep); background: var(--jade-soft); }
 .status-chip.warn { color: var(--amber-deep); background: var(--amber-soft); }
+.status-chip.off { color: #675f55; background: #eee9df; }
 
 .nodes-grid {
 	display: grid;
@@ -556,11 +683,12 @@ export default {
 	gap: 6rpx;
 }
 .node-box--full { grid-column: span 2; }
-.node-head { display: flex; align-items: center; gap: 8rpx; }
+.node-box--offline { background: #f5f3ee; }
+.node-head, .node-reading { display: flex; align-items: center; gap: 8rpx; flex-wrap: wrap; }
 .node-id { font-size: 23rpx; font-weight: 700; color: var(--ink); }
 .node-role { font-size: 19rpx; color: var(--muted); }
+.node-status { margin-left: auto; padding: 3rpx 10rpx; }
 .cover-pill {
-	margin-left: auto;
 	font-size: 19rpx;
 	font-weight: 600;
 	color: var(--amber-deep);
@@ -569,7 +697,8 @@ export default {
 	border-radius: 999rpx;
 }
 .node-val { font-size: 28rpx; font-weight: 700; color: var(--jade-deep); margin-top: 4rpx; }
-.node-meta { font-size: 19rpx; color: var(--muted); }
+.node-box--offline .node-val { color: #6f675b; }
+.node-meta { font-size: 20rpx; color: var(--muted); }
 
 .refresh-btn {
 	margin-top: 20rpx;

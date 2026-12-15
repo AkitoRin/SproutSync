@@ -463,7 +463,7 @@ export default {
 			return isDefaultCareRules(this.careRules)
 		},
 		connectionSummary() {
-			const mode = this.prefs.dataMode === 'real' ? '实时连线模式' : '演示预览模式'
+			const mode = this.prefs.dataMode === 'demo' ? 'Mock 演示预览中' : '实机实时模式'
 			return `${mode} · 后端 ${this.prefs.baseUrl}`
 		}
 	},
@@ -512,7 +512,7 @@ export default {
 				this.careRules = localRules.values
 				this.careRevision = localRules.revision
 			}
-			const override = uni.getStorageSync('sproutsync_stage')
+			const override = this.prefs.dataMode === 'demo' ? uni.getStorageSync('sproutsync_stage') : ''
 			const stage = override || state.deriveStage(this.plant.daysTogether || 0)
 			this.stage = stage
 			this.stageLabel = state.STAGE_LABELS[stage] || ''

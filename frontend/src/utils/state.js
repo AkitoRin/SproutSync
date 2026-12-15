@@ -199,12 +199,12 @@ export function deriveWaterButton(sensor, stateKey) {
 	// 4. 土壤数据必须有效（stale 视为过期，invalid/未安装视为不可用）
 	const soilQ = getQuality(s, 'soil')
 	if (soilQ === QUALITY_ENUMS.stale) return deny('REJECTED_STALE_SENSOR')
-	if (soilQ === QUALITY_ENUMS.invalid || soilQ === QUALITY_ENUMS.not_installed) {
+	if (soilQ !== QUALITY_ENUMS.ok || s.soilMoisturePct == null) {
 		return deny('REJECTED_NO_SENSOR')
 	}
 
 	// 5. 土壤已湿则无需浇水
-	if (s.soilMoisturePct != null && s.soilMoisturePct >= SOIL_WET_THRESHOLD_PCT) {
+	if (s.soilMoisturePct >= SOIL_WET_THRESHOLD_PCT) {
 		return deny('REJECTED_SOIL_WET')
 	}
 

@@ -21,7 +21,7 @@
 				:days="days"
 				@change-days="onChangeDays"
 			/>
-			<view v-else class="audit-empty glass-card">{{ isRealMode ? '暂无实时养护数据' : '养护记录加载中…' }}</view>
+			<view v-else class="audit-empty glass-card">{{ isRealMode ? '暂无实测养护记录' : '养护记录加载中…' }}</view>
 
 			<!-- 近期养护记录时间线 -->
 			<view class="section-head">
@@ -34,6 +34,7 @@
 			<diary-item v-for="item in diaryList" :key="item.id" :item="item" />
 
 			<!-- 折叠详细环境读数 -->
+			<view v-if="liveStatusText" class="offline-note">{{ liveStatusText }}</view>
 			<data-panel v-if="rawRows.length" :raw="rawRows" :is-real="isRealMode" />
 		</view>
 
@@ -44,10 +45,11 @@
 
 <script>
 import * as mock from '@/utils/mock.js'
+import { offlineNodeLabel } from '@/utils/format.js'
 import * as motion from '@/utils/motion.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
-import { fetchLiveOverview } from '@/api/live.js'
+import { emptyLiveSensor, expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
 import { fetchAnalyticsService } from '@/api/services.js'
 
 // #ifdef H5
@@ -84,13 +86,21 @@ export default {
 			days: 7,
 			analytics: null,
 			reduceMotion: false,
-			dataMode: 'demo',
-			liveOverview: null
+			dataMode: 'real',
+			baseUrl: '',
+			liveOverview: null,
+			liveError: false
 		}
 	},
 	computed: {
 		isRealMode() {
 			return this.dataMode === 'real'
+		},
+		liveStatusText() {
+			if (!this.isRealMode) return ''
+			if (this.liveError) return '暂未连上后端服务，当前读数不可用'
+			const offlineNodes = this.liveOverview?.offlineNodes || []
+			return offlineNodes.length ? `板 ${offlineNodes.join('、')} 当前未上电或已离线` : ''
 		},
 		diaryList() {
 			if (!this.isRealMode) {
@@ -101,72 +111,69 @@ export default {
 				}))
 			}
 			const liveEntries = []
-			const b = this.liveOverview?.nodes?.B?.latest
-			const c = this.liveOverview?.nodes?.C
-			if (b && b.feedbackLux != null) {
+			const live = this.liveOverview
+			if (!live) return liveEntries
+			const { feedbackLux, coverState, pitchDeg } = live.sensor
+			const { B: b, C: c } = live.nodes
+			if (b.online && feedbackLux != null) {
 				liveEntries.push({
-					id: 'live-b-' + b.seq,
-					date: this.formatShortTime(b.receivedAt),
-					text: `养成舱记录到补光区参考光照 ${Math.round(b.feedbackLux)} lx，通信稳定。`,
-					mood: b.feedbackLux < 2000 ? 'lowLight' : 'happy',
+					id: 'live-b-' + b.latest.seq,
+					date: this.formatShortTime(b.latest.receivedAt),
+					text: `补光区参考光照 ${Math.round(feedbackLux)} lx。`,
+					mood: feedbackLux < 2000 ? 'lowLight' : 'happy',
 					tag: '实测'
 				})
 			}
-			if (c && c.latest) {
-				const coverText = c.rawCover === 'CLOSED'
+			if (c.online && (coverState !== 'UNKNOWN' || pitchDeg != null)) {
+				const coverText = coverState === 'CLOSED'
 					? '舱盖合好'
-					: c.rawCover === 'OPEN'
+					: coverState === 'OPEN'
 						? '检测到开盖照料'
 						: '舱盖状态待确认'
 				liveEntries.push({
-					id: 'live-c-' + c.latest.seq,
-					date: this.formatShortTime(c.latest.receivedAt),
-					text: `${coverText}（当前倾角 ${Number(c.latest.pitchDeg || 0).toFixed(1)}°）。`,
-					mood: c.rawCover === 'CLOSED' ? 'happy' : 'maint',
+					id: 'live-c-' + c.lastSeenAt,
+					date: this.formatShortTime(c.lastSeenAt),
+					text: pitchDeg == null ? coverText : `${coverText} · 俯仰 ${pitchDeg.toFixed(1)}°`,
+					mood: coverState === 'CLOSED' ? 'happy' : 'maint',
 					tag: '实测'
 				})
 			}
 			return liveEntries
 		},
 		rawRows() {
-			if (this.isRealMode) {
-				const s = this.liveOverview?.sensor
-				if (!s) return []
-				const q = s.quality || {}
-				const coverText = s.coverState === 'CLOSED' ? '已闭合' : (s.coverState === 'OPEN' ? '已打开' : '待确认')
-				return [
-					{
-						label: s.lux != null ? '环境光照' : '补光区参考光照',
-						value: s.lux != null
-							? `${Number(s.lux).toFixed(1)} lx`
-							: (s.feedbackLux != null ? `${Number(s.feedbackLux).toFixed(1)} lx` : '—'),
-						quality: q.lux || 'invalid'
-					},
-					{
-						label: '土壤湿度',
-						value: s.soilMoisturePct != null ? `${Math.round(s.soilMoisturePct)} %` : '—',
-						quality: q.soil || 'not_installed'
-					},
-					{
-						label: '舱盖状态',
-						value: coverText,
-						quality: s.coverState === 'UNKNOWN' ? 'stale' : 'ok'
-					},
-					{
-						label: '舱盖倾角',
-						value: s.pitchDeg != null ? `${Number(s.pitchDeg).toFixed(2)}° / ${Number(s.rollDeg || 0).toFixed(2)}°` : '—',
-						quality: q.imu || 'invalid'
-					},
-					{
-						label: '空气温湿度',
-						value: s.temperatureC != null ? `${s.temperatureC}°C / ${s.humidityPct}%` : '—',
-						quality: q.air || 'not_installed'
+			if (!this.isRealMode) return mock.RAW_DATA
+			const live = this.liveOverview
+			const s = live?.sensor || emptyLiveSensor()
+			const q = s.quality
+			const row = (id, label, value, quality) => {
+				const node = live?.nodes[id]
+				if (!node?.online) {
+					return {
+						label,
+						value: '—',
+						quality: node?.hasHistory ? 'stale' : 'offline',
+						status: offlineNodeLabel(id, node)
 					}
-				]
+				}
+				return { label, value, quality, status: quality === 'stale' ? '读数已过期' : '' }
 			}
-			return mock.RAW_DATA
+			const coverText = { CLOSED: '已闭合', OPEN: '已打开' }[s.coverState] || '—'
+			const angle = (value) => value == null ? '—' : value.toFixed(2) + '°'
+			const climate = [
+				s.temperatureC == null ? '—' : `${s.temperatureC}°C`,
+				s.humidityPct == null ? '—' : `${s.humidityPct}%`
+			]
+			return [
+				row('A', '环境光照', s.lux == null ? '—' : `${s.lux.toFixed(1)} lx`, q.lux),
+				row('A', '土壤湿度', s.soilMoisturePct == null ? '—' : `${Math.round(s.soilMoisturePct)} %`, q.soil),
+				row('A', '空气温湿度', climate.every((part) => part === '—') ? '—' : climate.join(' / '), q.air),
+				row('B', '补光区参考光照', s.feedbackLux == null ? '—' : `${s.feedbackLux.toFixed(1)} lx`, q.feedbackLux),
+				row('C', '舱盖状态', coverText, coverText === '—' ? 'invalid' : 'ok'),
+				row('C', '舱盖倾角', s.pitchDeg == null && s.rollDeg == null ? '—' : `${angle(s.pitchDeg)} / ${angle(s.rollDeg)}`, q.imu)
+			]
 		}
 	},
+	// #ifndef H5
 	onShow() {
 		const app = typeof getApp === 'function' ? getApp() : null
 		if (!(app && app.globalData && app.globalData._tabHidden) && typeof uni.hideTabBar === 'function') {
@@ -181,28 +188,56 @@ export default {
 		motion.sync(this)
 		this.plant = profile.getProfile()
 		const prefs = profile.getConnectionPrefs()
-		const dataMode = prefs.dataMode || 'demo'
-		if (this.dataMode !== dataMode) this.analytics = null
-		this.dataMode = dataMode
-		this.loadAll()
+		if (this.dataMode !== prefs.dataMode || this.baseUrl !== prefs.baseUrl) {
+			this._liveRequest = null
+			this.analytics = null
+			this.liveOverview = null
+			this.liveError = false
+		}
+		this.baseUrl = prefs.baseUrl
+		this.dataMode = prefs.dataMode
+		this.liveOverview = expireLiveOverview(this.liveOverview)
+		this.loadLiveOverview()
+		this.loadAnalytics()
+		this.stopTimer()
+		if (this.isRealMode) {
+			this._pollTimer = setInterval(() => {
+				this.liveOverview = expireLiveOverview(this.liveOverview)
+				if (prefs.autoRefresh !== false) this.loadLiveOverview()
+			}, 4000)
+		}
 	},
+	onHide() { this.stopTimer() },
+	onUnload() { this.stopTimer() },
+	// #endif
 	methods: {
-		async loadAll() {
-			if (this.dataMode === 'real') {
-				try {
-					this.liveOverview = await fetchLiveOverview({ source: 'REAL', limit: 12 })
-				} catch (e) {
-					this.liveOverview = null
+		stopTimer() {
+			clearInterval(this._pollTimer)
+			this._pollTimer = null
+		},
+		async loadLiveOverview() {
+			if (!this.isRealMode || this._liveRequest) return
+			const request = {}
+			this._liveRequest = request
+			try {
+				const overview = await fetchLiveOverview({ source: 'REAL', limit: 12, baseUrl: this.baseUrl })
+				if (this._liveRequest === request) {
+					this.liveOverview = overview
+					this.liveError = false
 				}
-			} else {
-				this.liveOverview = null
+			} catch (e) {
+				if (this._liveRequest === request) {
+					this.liveOverview = null
+					this.liveError = true
+				}
+			} finally {
+				if (this._liveRequest === request) this._liveRequest = null
 			}
-			await this.loadAnalytics()
 		},
 		async loadAnalytics() {
-			const { days, isRealMode } = this
+			const { days, isRealMode, baseUrl } = this
 			const analytics = await fetchAnalyticsService({ days, source: isRealMode ? 'REAL' : 'SIM' })
-			if (this.days === days && this.isRealMode === isRealMode) this.analytics = analytics
+			if (this.days === days && this.isRealMode === isRealMode && this.baseUrl === baseUrl) this.analytics = analytics
 		},
 		onChangeDays(d) {
 			if (this.days === d) return
@@ -251,4 +286,5 @@ export default {
 }
 .section-badge.real { color: var(--pine-deep); background: var(--pine-soft); }
 .audit-empty { padding: 26rpx; color: var(--muted); font-size: 24rpx; }
+.offline-note { margin: 22rpx 4rpx 0; font-size: 22rpx; color: var(--clay-deep); line-height: 1.5; }
 </style>

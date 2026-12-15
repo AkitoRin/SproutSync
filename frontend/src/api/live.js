@@ -14,6 +14,9 @@
  */
 import { getConnectionPrefs } from '@/utils/profile.js'
 
+const NODE_IDS = ['A', 'B', 'C']
+const OBSERVATION_WINDOW_MS = 30_000
+
 function resolveEndpoint(path, overrideBaseUrl) {
 	const prefs = getConnectionPrefs()
 	const base = (overrideBaseUrl || prefs.baseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '')
@@ -78,8 +81,168 @@ function safeParseJson(text) {
 
 function parseQuality(sample) {
 	if (!sample) return {}
-	const parsed = safeParseJson(sample.qualityJson) || safeParseJson(sample.payloadJson)?.quality
+	const parsed = sample.quality || safeParseJson(sample.qualityJson) || safeParseJson(sample.payloadJson)?.quality
 	return parsed && typeof parsed === 'object' ? parsed : {}
+}
+
+export function emptyLiveSensor() {
+	return {
+		lux: null, soilRaw: null, soilMoisturePct: null, temperatureC: null, humidityPct: null,
+		feedbackLux: null, safetyMode: 'INIT', pumpMode: 'IDLE', lightOn: false,
+		coverState: 'UNKNOWN', potTilt: null, pitchDeg: null, rollDeg: null,
+		quality: { lux: 'offline', soil: 'offline', air: 'offline', feedbackLux: 'offline', imu: 'offline' },
+		source: 'REAL',
+		lastUpdatedAt: null
+	}
+}
+
+function observationWindow(row) {
+	if (row?.observedFresh !== true) return 0
+	return Math.max(1, (row.maxAgeMs ?? OBSERVATION_WINDOW_MS) - (row.ageMs ?? 0) + 1)
+}
+
+// /telemetry 是历史接口。状态或事件刚上报时，最近一条遥测仍可能来自旧会话或已经过期。
+function telemetryWindow(sample, observation, fetchedAt) {
+	if (!sample || sample.observedFresh === false || sample.retained === true || sample.metadata?.known === false) return 0
+	const bootId = observation?.activeBootId || observation?.bootId
+	if (bootId && sample.bootId && sample.bootId !== bootId) return 0
+	const receivedAt = Date.parse(sample.receivedAt)
+	const observedAt = Date.parse(observation?.lastSeenAt ?? observation?.receivedAt)
+	const serverNow = Number.isFinite(observedAt) && Number.isFinite(observation?.ageMs)
+		? observedAt + observation.ageMs
+		: fetchedAt
+	if (!Number.isFinite(receivedAt) || receivedAt > serverNow) return 0
+	return Math.max(0, (observation?.maxAgeMs ?? OBSERVATION_WINDOW_MS) - (serverNow - receivedAt) + 1)
+}
+
+function nodeStatus(summary, samples, state, online) {
+	const latest = samples[0] || null
+	const lastSeenAt = [summary?.lastSeenAt, latest?.receivedAt, state?.receivedAt]
+		.filter((value) => typeof value === 'string' && Number.isFinite(Date.parse(value)))
+		.sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null
+	return {
+		summary: summary || null,
+		latest,
+		count: samples.length,
+		online,
+		hasHistory: Boolean(latest || state || lastSeenAt),
+		lastSeenAt
+	}
+}
+
+function readNumber(value, quality) {
+	return quality === 'ok' && Number.isFinite(value) ? value : null
+}
+
+function buildOverview({ health, deviceMap, history, stateB, stateC, source, fetchedAt }, elapsedMs = 0) {
+	const summaryAWindow = observationWindow(deviceMap.A)
+	const summaryBWindow = observationWindow(deviceMap.B)
+	const summaryCWindow = observationWindow(deviceMap.C)
+	const safetyWindow = observationWindow(stateB)
+	const coverWindow = observationWindow(stateC)
+	const safetyFresh = safetyWindow > elapsedMs
+	const coverFresh = coverWindow > elapsedMs
+	const onlineMap = {
+		A: summaryAWindow > elapsedMs,
+		B: summaryBWindow > elapsedMs || safetyFresh,
+		C: summaryCWindow > elapsedMs || coverFresh
+	}
+	const offlineNodes = NODE_IDS.filter((id) => !onlineMap[id])
+	const stateBPayload = safeParseJson(stateB?.payloadJson)
+	const stateCPayload = safeParseJson(stateC?.payloadJson)
+	const rawCover = stateCPayload?.data?.coverState
+	const nodes = {
+		A: nodeStatus(deviceMap.A, history.A, null, onlineMap.A),
+		B: { ...nodeStatus(deviceMap.B, history.B, stateB, onlineMap.B), state: stateB },
+		C: {
+			...nodeStatus(deviceMap.C, history.C, stateC, onlineMap.C),
+			state: stateC,
+			rawCover: rawCover || null,
+			staleCover: Boolean(rawCover) && !coverFresh
+		}
+	}
+
+	const aWindow = telemetryWindow(nodes.A.latest, deviceMap.A, fetchedAt)
+	const bWindow = telemetryWindow(nodes.B.latest, summaryBWindow ? deviceMap.B : stateB, fetchedAt)
+	const cWindow = telemetryWindow(nodes.C.latest, summaryCWindow ? deviceMap.C : stateC, fetchedAt)
+	const a = onlineMap.A && aWindow > elapsedMs ? nodes.A.latest : null
+	const b = onlineMap.B && bWindow > elapsedMs ? nodes.B.latest : null
+	const c = onlineMap.C && cWindow > elapsedMs ? nodes.C.latest : null
+	const pose = c || (coverFresh ? stateCPayload?.data : null)
+	const qA = parseQuality(a)
+	const missingA = !onlineMap.A
+		? (nodes.A.hasHistory ? 'stale' : 'offline')
+		: (nodes.A.latest ? 'stale' : 'invalid')
+	const quality = {
+		lux: a ? (qA.lux || (a.lux != null ? 'ok' : 'invalid')) : missingA,
+		soil: a ? (qA.soil || 'not_installed') : missingA,
+		air: a ? (qA.air || 'not_installed') : missingA,
+		feedbackLux: b
+			? (parseQuality(b).feedbackLux || (b.feedbackLux != null ? 'ok' : 'invalid'))
+			: (!onlineMap.B && !nodes.B.hasHistory ? 'offline' : (nodes.B.latest || !onlineMap.B ? 'stale' : 'invalid')),
+		imu: pose
+			? (parseQuality(c || stateC).imu || 'invalid')
+			: (nodes.C.latest || stateC ? 'stale' : (onlineMap.C ? 'invalid' : 'offline'))
+	}
+	const rawSafety = stateBPayload?.data?.safetyMode
+	const rawPump = stateBPayload?.data?.pumpMode
+	const timestamps = [
+		summaryAWindow > elapsedMs ? deviceMap.A?.lastSeenAt : null,
+		summaryBWindow > elapsedMs ? deviceMap.B?.lastSeenAt : null,
+		summaryCWindow > elapsedMs ? deviceMap.C?.lastSeenAt : null,
+		safetyFresh ? stateB?.receivedAt : null,
+		coverFresh ? stateC?.receivedAt : null,
+		a?.receivedAt, b?.receivedAt, c?.receivedAt
+	].map((value) => Date.parse(value)).filter(Number.isFinite)
+	const expirations = [
+		summaryAWindow, summaryBWindow, summaryCWindow, safetyWindow, coverWindow,
+		a ? aWindow : 0, b ? bWindow : 0, c ? cWindow : 0
+	].filter((window) => window > elapsedMs)
+
+	return {
+		ok: true,
+		ready: Boolean(health?.mqttConnected && health?.subscriptionsReady),
+		health,
+		sensor: {
+			lux: readNumber(a?.lux, quality.lux),
+			soilRaw: readNumber(a?.soilRaw, quality.soil),
+			soilMoisturePct: readNumber(a?.soilMoisturePct, quality.soil),
+			temperatureC: readNumber(a?.temperatureC, quality.air),
+			humidityPct: readNumber(a?.humidityPct, quality.air),
+			feedbackLux: readNumber(b?.feedbackLux, quality.feedbackLux),
+			safetyMode: safetyFresh && ['INIT', 'NORMAL', 'MAINT', 'FAULT'].includes(rawSafety) ? rawSafety : 'INIT',
+			pumpMode: safetyFresh && ['IDLE', 'RUNNING', 'COOLDOWN'].includes(rawPump) ? rawPump : 'IDLE',
+			lightOn: safetyFresh && stateBPayload?.data?.lightOn === true,
+			coverState: coverFresh && ['OPEN', 'CLOSED'].includes(rawCover) ? rawCover : 'UNKNOWN',
+			potTilt: summaryCWindow > elapsedMs ? (deviceMap.C?.potTilt || null) : null,
+			pitchDeg: readNumber(pose?.pitchDeg, quality.imu),
+			rollDeg: readNumber(pose?.rollDeg, quality.imu),
+			quality,
+			source,
+			lastUpdatedAt: timestamps.length ? Math.max(...timestamps) : null
+		},
+		nodes,
+		offlineNodes,
+		onlineCount: NODE_IDS.length - offlineNodes.length,
+		history,
+		fetchedAt,
+		expiresAt: expirations.length ? fetchedAt + Math.min(...expirations) : null
+	}
+}
+
+/** 轮询关闭时也让已过观察窗口的读数失效，保留实验室可查看的历史。 */
+export function expireLiveOverview(overview, now = Date.now()) {
+	if (!overview?.expiresAt || now < overview.expiresAt) return overview
+	const { health, nodes, history, sensor, fetchedAt } = overview
+	return buildOverview({
+		health,
+		deviceMap: { A: nodes.A.summary, B: nodes.B.summary, C: nodes.C.summary },
+		history,
+		stateB: nodes.B.state,
+		stateC: nodes.C.state,
+		source: sensor.source,
+		fetchedAt
+	}, now - fetchedAt)
 }
 
 /**
@@ -90,7 +253,7 @@ export async function fetchLiveOverview({ source = 'REAL', limit = 16, baseUrl }
 	const qs = `?source=${source}`
 	const [health, devices, telA, telB, telC, stateB, stateC] = await Promise.all([
 		requestJson('/health', { baseUrl }),
-		requestJson(`/devices${qs}`, { baseUrl }).catch(() => []),
+		requestJson(`/devices${qs}`, { baseUrl }),
 		requestJson(`/devices/A/telemetry${qs}&limit=${limit}`, { baseUrl }).catch(() => []),
 		requestJson(`/devices/B/telemetry${qs}&limit=${limit}`, { baseUrl }).catch(() => []),
 		requestJson(`/devices/C/telemetry${qs}&limit=${limit}`, { baseUrl }).catch(() => []),
@@ -98,93 +261,21 @@ export async function fetchLiveOverview({ source = 'REAL', limit = 16, baseUrl }
 		requestJson(`/devices/C/state${qs}`, { baseUrl }).catch(() => null)
 	])
 
-	const latestA = Array.isArray(telA) && telA.length ? telA[0] : null
-	const latestB = Array.isArray(telB) && telB.length ? telB[0] : null
-	const latestC = Array.isArray(telC) && telC.length ? telC[0] : null
-
-	const stateBPayload = safeParseJson(stateB && stateB.payloadJson)
-	const stateCPayload = safeParseJson(stateC && stateC.payloadJson)
-	const qA = parseQuality(latestA)
-	const qB = parseQuality(latestB)
-	const qC = parseQuality(latestC)
-
-	const rawCover = stateCPayload?.data?.coverState
-	const coverFresh = !!(stateC && stateC.observedFresh)
-	const coverState = coverFresh && (rawCover === 'OPEN' || rawCover === 'CLOSED' || rawCover === 'UNKNOWN')
-		? rawCover
-		: 'UNKNOWN'
-
-	const rawSafety = stateBPayload?.data?.safetyMode
-	const safetyFresh = !!(stateB && stateB.observedFresh)
-	const safetyMode = safetyFresh && ['INIT', 'NORMAL', 'MAINT', 'FAULT'].includes(rawSafety)
-		? rawSafety
-		: 'INIT'
-
-	const pumpMode = safetyFresh && ['IDLE', 'RUNNING', 'COOLDOWN'].includes(stateBPayload?.data?.pumpMode)
-		? stateBPayload.data.pumpMode
-		: 'IDLE'
-
-	const lightOn = safetyFresh ? stateBPayload?.data?.lightOn === true : false
-
-	const deviceMap = {}
-	if (Array.isArray(devices)) {
-		devices.forEach((d) => {
-			if (d && d.nodeId) deviceMap[d.nodeId] = d
-		})
+	if (!health || health.ok === false || !Array.isArray(devices)) {
+		throw new Error('后端设备接口返回异常')
 	}
-
-	const timestamps = [latestA?.receivedAt, latestB?.receivedAt, latestC?.receivedAt, stateC?.receivedAt]
-		.filter(Boolean)
-		.map((t) => new Date(t).getTime())
-		.filter((n) => Number.isFinite(n))
-	const lastUpdatedAt = timestamps.length ? Math.max(...timestamps) : null
-
-	const sensor = {
-		lux: latestA && latestA.lux != null ? latestA.lux : null,
-		soilRaw: latestA && latestA.soilRaw != null ? latestA.soilRaw : null,
-		soilMoisturePct: latestA && latestA.soilMoisturePct != null ? latestA.soilMoisturePct : null,
-		temperatureC: latestA && latestA.temperatureC != null ? latestA.temperatureC : null,
-		humidityPct: latestA && latestA.humidityPct != null ? latestA.humidityPct : null,
-		feedbackLux: latestB && latestB.feedbackLux != null ? latestB.feedbackLux : null,
-		safetyMode,
-		pumpMode,
-		lightOn,
-		coverState,
-		potTilt: deviceMap.C?.potTilt || null,
-		pitchDeg: latestC && latestC.pitchDeg != null ? latestC.pitchDeg : null,
-		rollDeg: latestC && latestC.rollDeg != null ? latestC.rollDeg : null,
-		quality: {
-			lux: qA.lux || (latestB && latestB.feedbackLux != null ? (qB.feedbackLux || 'ok') : 'not_installed'),
-			soil: qA.soil || 'not_installed',
-			air: qA.air || 'not_installed',
-			imu: qC.imu || (stateCPayload?.quality?.imu) || 'invalid'
-		},
-		source,
-		lastUpdatedAt
-	}
-
-	return {
-		ok: true,
-		ready: !!(health && health.mqttConnected && health.subscriptionsReady),
+	const deviceMap = Object.fromEntries(NODE_IDS.map((id) => [id, devices.find((device) => device?.nodeId === id)]))
+	return buildOverview({
 		health,
-		sensor,
-		nodes: {
-			A: { summary: deviceMap.A || null, latest: latestA, count: Array.isArray(telA) ? telA.length : 0 },
-			B: { summary: deviceMap.B || null, latest: latestB, state: stateB, count: Array.isArray(telB) ? telB.length : 0 },
-			C: {
-				summary: deviceMap.C || null,
-				latest: latestC,
-				state: stateC,
-				rawCover: rawCover || null,
-				staleCover: !!rawCover && !coverFresh,
-				count: Array.isArray(telC) ? telC.length : 0
-			}
-		},
+		deviceMap,
 		history: {
 			A: Array.isArray(telA) ? telA : [],
 			B: Array.isArray(telB) ? telB : [],
 			C: Array.isArray(telC) ? telC : []
 		},
+		stateB,
+		stateC,
+		source,
 		fetchedAt: Date.now()
-	}
+	})
 }

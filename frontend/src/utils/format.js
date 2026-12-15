@@ -23,12 +23,27 @@ export function fsmLabel(phase) {
 export function qualityLabel(key) {
 	const map = {
 		ok: '正常',
-		stale: '陈旧',
+		stale: '已离线',
+		offline: '未上线',
 		invalid: '无效',
 		not_installed: '未安装',
 		calibrating: '校准中'
 	}
 	return map[key] || key
+}
+
+/** 板级离线标签，区分曾上报与尚未观测到的节点。 */
+export function offlineNodeLabel(nodeId, node) {
+	return node?.hasHistory ? `板 ${nodeId} 离线` : qualityLabel('offline')
+}
+
+export function clockTime(value) {
+	if (value == null) return ''
+	const date = new Date(value)
+	if (Number.isNaN(date.getTime())) return ''
+	return [date.getHours(), date.getMinutes(), date.getSeconds()]
+		.map((part) => String(part).padStart(2, '0'))
+		.join(':')
 }
 
 /** 数值安全显示：null / undefined 显示破折号 */

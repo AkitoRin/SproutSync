@@ -58,15 +58,20 @@ export function saveAccount(next) {
 export function getConnectionPrefs() {
 	const saved = uni.getStorageSync(CONNECTION_KEY)
 	const defaults = {
-		dataMode: 'demo', // 'real' | 'demo'
+		dataMode: 'real',
 		dataModeManual: false,
 		baseUrl: 'http://127.0.0.1:3000',
 		autoRefresh: true
 	}
-	if (saved && typeof saved === 'object') {
-		return Object.assign({}, defaults, saved)
+	if (!saved || typeof saved !== 'object') return defaults
+
+	const prefs = Object.assign({}, defaults, saved)
+	prefs.dataModeManual = prefs.dataModeManual === true
+	prefs.dataMode = prefs.dataMode === 'demo' && prefs.dataModeManual ? 'demo' : 'real'
+	if (saved.dataMode === 'demo' && prefs.dataMode === 'real') {
+		uni.setStorageSync(CONNECTION_KEY, prefs)
 	}
-	return defaults
+	return prefs
 }
 
 export function saveConnectionPrefs(patch) {

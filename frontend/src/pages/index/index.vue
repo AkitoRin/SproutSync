@@ -20,7 +20,7 @@
 			<view class="nav-right" @click="onStatusPillTap">
 				<status-pill
 					:state="presentation"
-					:is-real="isRealMode"
+					:is-real="isRealMode && liveOverview?.onlineCount === 3"
 					:source-label="sourceBadgeText"
 				/>
 			</view>
@@ -33,6 +33,16 @@
 					<ui-icon name="refresh" :size="22" color="#256f4a" />
 					<text class="sync-text">{{ liveLoading ? '同步中…' : liveTimeText }}</text>
 				</view>
+			</view>
+
+			<view
+				v-if="offlineBannerText && !showMpOnboardingGate"
+				class="guard-ribbon offline-ribbon glass-card"
+				@click="onOfflineBannerTap"
+			>
+				<view class="guard-icon"><ui-icon name="cpu" :size="28" color="#80532e" /></view>
+				<text class="guard-text">{{ offlineBannerText }}</text>
+				<ui-icon v-if="liveError" name="chevron" :size="22" color="#80532e" />
 			</view>
 
 			<!-- 未绑定养成舱轻量引导条（不阻挡预览，点击直达绑定板 B） -->
@@ -110,7 +120,8 @@
 						<text class="metric-tag" :class="'tag-' + soilTone">{{ soilStatusText }}</text>
 					</view>
 					<view class="metric-val num-tabular">{{ soilDisplay }}</view>
-					<view class="soil-bar">
+				<view v-if="soilSubText" class="metric-sub">{{ soilSubText }}</view>
+				<view v-else class="soil-bar">
 						<view class="soil-fill" :style="{ width: soilBarPct + '%' }"></view>
 					</view>
 				</view>
@@ -242,18 +253,14 @@
 		</view>
 
 		<!-- 底部上拉浇水确认抽屉 -->
-		<view v-if="waterPhase === 'CONFIRMING'" class="sheet-mask" @click="onWaterCancel">
+		<view v-if="!isRealMode && waterPhase === 'CONFIRMING'" class="sheet-mask" @click="onWaterCancel">
 			<view class="sheet-panel glass-card glass-card--strong" @click.stop="onDialogTap">
 				<view class="sheet-handle"></view>
 				<view class="sheet-orb">
 					<ui-icon name="drop" :size="50" color="#0a66d6" :stroke-width="2" />
 				</view>
 				<view class="sheet-title">给{{ plant.name }}浇一次水吗？</view>
-				<view class="sheet-desc">
-					{{ isRealMode
-						? '当前后端处于只读观察阶段，本次仅作前端演示动效，不驱动实体水泵。'
-						: '单次限时定量浇水（3 秒上限），喝完后进入冷却守护。' }}
-				</view>
+				<view class="sheet-desc">演示定量浇水与冷却守护流程。</view>
 				<view class="sheet-actions">
 					<view class="btn btn--ghost" hover-class="btn-press" @click="onWaterCancel">先等等</view>
 					<view class="btn btn--primary" hover-class="btn-press" @click="onWaterConfirm">好呀，浇水</view>
@@ -273,6 +280,11 @@
 						<view class="mp-step-pill" :class="{ active: !mpUser, done: !!mpUser }">1. 微信登录</view>
 						<view class="mp-step-sep"></view>
 						<view class="mp-step-pill" :class="{ active: !!mpUser && !boundChamber }">2. 绑定板 B</view>
+					</view>
+
+					<view v-if="offlineBannerText" class="guard-ribbon offline-ribbon glass-card" @click="onOfflineBannerTap">
+						<text class="guard-text">{{ offlineBannerText }}</text>
+						<ui-icon v-if="liveError" name="chevron" :size="22" color="#80532e" />
 					</view>
 
 					<!-- 步骤 1：未登录 -->
@@ -364,7 +376,7 @@ import * as weather from '@/utils/weather.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
 import * as advisor from '@/utils/advisor.js'
-import { fetchLiveOverview } from '@/api/live.js'
+import { emptyLiveSensor, expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
 import {
 	getLastLiveWeather,
 	getSavedLocation,
@@ -413,16 +425,17 @@ export default {
 		WaterButton
 	},
 	data() {
+		const sensor = emptyLiveSensor()
 		return {
 			plant: profile.DEFAULT_PROFILE,
-			sensor: {},
-			stateKey: 'happy',
-			presentation: {},
+			sensor,
+			stateKey: 'maint',
+			presentation: state.getPresentation('maint'),
 			bubbleText: '',
 			anim: 'none',
 			daysText: '',
 			waterPhase: state.WATER_FSM.IDLE,
-			waterBtn: { enabled: true, reasonCode: null, reason: '' },
+			waterBtn: state.deriveWaterButton(sensor, 'maint'),
 			manualState: '',
 			sensorOverride: {},
 			reduceMotion: false,
@@ -451,7 +464,7 @@ export default {
 			careRules: Object.assign({}, DEFAULT_CARE_RULES),
 			stage: 'grow',
 			stageLabel: '成长',
-			dataMode: 'demo',
+			dataMode: 'real',
 			liveOverview: null,
 			liveLoading: false,
 			liveError: '',
@@ -479,26 +492,40 @@ export default {
 		},
 		sourceBadgeText() {
 			if (!this.isRealMode) return '演示'
-			if (this.liveError) return '离线'
-			return this.liveOverview && this.liveOverview.ready ? '实时' : '连接中'
+			if (this.liveError) return '断连'
+			if (!this.liveOverview) return '连接中'
+			const { onlineCount } = this.liveOverview
+			if (onlineCount === 0) return '设备离线'
+			return onlineCount === 3 ? '实时' : `${onlineCount}/3 在线`
+		},
+		offlineBannerText() {
+			if (!this.isRealMode) return ''
+			if (this.liveError) return '暂未连上后端服务，请检查网络或切换服务地址'
+			const offlineNodes = this.liveOverview?.offlineNodes || []
+			if (offlineNodes.length === 3) return '板 A / B / C 当前均未上电或已离线，暂不展示过时读数'
+			if (offlineNodes.length) return `板 ${offlineNodes.join('、')} 当前未上电或已离线，对应监测项已暂停展示`
+			return ''
 		},
 		liveTimeText() {
 			if (this.liveError) return '未连上后端'
-			const ts = this.sensor && this.sensor.lastUpdatedAt
-			if (!ts) return '等待设备上报'
-			const d = new Date(ts)
-			const pad = (n) => (n < 10 ? '0' + n : '' + n)
-			return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} 更新`
+			const time = format.clockTime(this.sensor.lastUpdatedAt)
+			return time ? `${time} 更新` : '等待设备上报'
 		},
 		effectiveLightOn() {
-			return !!(this.sensor.lightOn || this.localLightPreview)
+			return this.sensor.lightOn || (!this.isRealMode && this.localLightPreview)
 		},
 		dailyWhisper() {
 			if (this.aiWhisperRemote && !this.localLightPreview) return this.aiWhisperRemote
+			if (this.isRealMode && (!this.liveOverview || this.liveOverview.onlineCount === 0)) {
+				return '暂未收到有效的实机读数，等待设备上报后再评估养护状态。'
+			}
+			if (this.isRealMode && this.liveOverview.onlineCount < 3) {
+				return '部分设备暂未上报，待三板恢复后再更新养护建议。'
+			}
 			return advisor.buildDailyWhisper(
 				Object.assign({}, this.sensor, { lightOn: this.effectiveLightOn }),
 				this.plant.name,
-				this.isRealMode && !this.liveError
+				this.isRealMode
 			)
 		},
 		guardBannerText() {
@@ -517,7 +544,19 @@ export default {
 			if (dev.safetyMode === 'FAULT') return '养成舱进入故障保护，已暂停执行器动作'
 			return ''
 		},
+		boardAOfflineLabel() {
+			const node = this.liveOverview?.nodes.A
+			return this.isRealMode && !node?.online ? format.offlineNodeLabel('A', node) : ''
+		},
+		boardCOfflineLabel() {
+			const node = this.liveOverview?.nodes.C
+			return this.isRealMode && !node?.online ? format.offlineNodeLabel('C', node) : ''
+		},
+		boardASubText() {
+			return this.liveOverview ? '板 A 未上电或已离线' : '暂未获取板 A 读数'
+		},
 		effectiveLux() {
+			if (this.boardAOfflineLabel) return null
 			if (this.sensor.lux != null) return this.sensor.lux
 			if (this.sensor.feedbackLux != null) return this.sensor.feedbackLux
 			return null
@@ -532,11 +571,13 @@ export default {
 			return this.effectiveLux < low ? 'amber' : 'jade'
 		},
 		luxStatusText() {
-			if (this.effectiveLux == null) return '待感知'
+			if (this.boardAOfflineLabel) return this.boardAOfflineLabel
+			if (this.effectiveLux == null) return this.sensor.quality?.lux === 'stale' ? '读数已过期' : '待感知'
 			const low = Number(this.careRules.luxLowThreshold || state.LUX_LOW_THRESHOLD)
 			return this.effectiveLux < low ? '偏柔和' : '明亮'
 		},
 		luxSubText() {
+			if (this.boardAOfflineLabel) return this.boardASubText
 			if (this.sensor.lux == null && this.sensor.feedbackLux != null) return '来自补光区参考光照'
 			if (this.effectiveLightOn) return '柔和补光已开启'
 			return this.effectiveLux == null ? '等待光照节点上报' : '适宜散射光区间'
@@ -547,18 +588,26 @@ export default {
 			return Math.round(this.sensor.soilMoisturePct) + '%'
 		},
 		soilTone() {
+			if (this.boardAOfflineLabel) return 'muted'
 			if (this.soilQuality !== 'ok') return 'amber'
 			const dry = Number(this.careRules.soilDryThresholdPct || state.SOIL_DRY_THRESHOLD_PCT)
 			if (this.sensor.soilMoisturePct < dry) return 'sky'
 			return 'jade'
 		},
 		soilStatusText() {
+			if (this.boardAOfflineLabel) return this.boardAOfflineLabel
 			if (this.soilQuality === 'not_installed') return '待接入'
+			if (this.soilQuality === 'stale' && this.isRealMode) return '读数已过期'
 			if (this.soilQuality !== 'ok') return format.qualityLabel(this.soilQuality)
+			if (this.sensor.soilMoisturePct == null) return '待感知'
 			const dry = Number(this.careRules.soilDryThresholdPct || state.SOIL_DRY_THRESHOLD_PCT)
 			if (this.sensor.soilMoisturePct < dry) return '偏干'
 			if (this.sensor.soilMoisturePct >= state.SOIL_WET_THRESHOLD_PCT) return '饱满'
 			return '舒适'
+		},
+		soilSubText() {
+			if (this.boardAOfflineLabel) return this.boardASubText
+			return this.soilDisplay === '—' ? '暂无有效土壤读数' : ''
 		},
 		soilBarPct() {
 			if (this.soilQuality !== 'ok' || this.sensor.soilMoisturePct == null) return 0
@@ -569,50 +618,61 @@ export default {
 			if (this.airQuality !== 'ok' || this.sensor.temperatureC == null) return '—'
 			return `${this.sensor.temperatureC}°C`
 		},
-		airTone() { return this.airQuality === 'ok' ? 'jade' : 'amber' },
+		airTone() { return this.boardAOfflineLabel ? 'muted' : (this.airQuality === 'ok' ? 'jade' : 'amber') },
 		airStatusText() {
-			return this.airQuality === 'ok' ? '舒适' : (this.airQuality === 'not_installed' ? '待接入' : format.qualityLabel(this.airQuality))
+			if (this.boardAOfflineLabel) return this.boardAOfflineLabel
+			if (this.airQuality === 'not_installed') return '待接入'
+			if (this.airQuality === 'stale' && this.isRealMode) return '读数已过期'
+			return this.airQuality === 'ok' ? '舒适' : format.qualityLabel(this.airQuality)
 		},
 		airSubText() {
+			if (this.boardAOfflineLabel) return this.boardASubText
 			if (this.airQuality === 'ok' && this.sensor.humidityPct != null) {
 				return `空气湿度 ${this.sensor.humidityPct}%`
 			}
-			return '温湿度探头待接入'
+			return this.airQuality === 'not_installed' ? '温湿度探头待接入' : '暂无有效湿度读数'
 		},
-		coverTone() { return this.sensor.coverState === 'CLOSED' ? 'jade' : 'peach' },
+		coverTone() {
+			if (this.boardCOfflineLabel) return 'muted'
+			return this.sensor.coverState === 'CLOSED' ? 'jade' : 'peach'
+		},
 		coverBadgeText() {
+			if (this.boardCOfflineLabel) return this.boardCOfflineLabel
 			if (this.sensor.coverState === 'CLOSED') return '已守护'
 			if (this.sensor.coverState === 'OPEN') return '开盖中'
 			return '待确认'
 		},
 		coverDisplay() {
+			if (this.boardCOfflineLabel) return '—'
 			if (this.sensor.coverState === 'CLOSED') return '舱盖合好'
 			if (this.sensor.coverState === 'OPEN') return '开盖照料'
 			return '状态待确认'
 		},
 		coverSubText() {
+			if (this.boardCOfflineLabel) {
+				return this.liveOverview ? '板 C 未上电或已离线，已锁定安全保护' : '舱盖待确认，已锁定安全保护'
+			}
 			if (this.sensor.pitchDeg != null) {
 				const r = this.sensor.rollDeg != null ? ` / ${Number(this.sensor.rollDeg).toFixed(1)}°` : ''
 				return `倾角 ${Number(this.sensor.pitchDeg).toFixed(1)}°${r}`
 			}
-			return '本地安全保护时刻在线'
+			return this.sensor.coverState === 'UNKNOWN' ? '舱盖待确认，已锁定安全保护' : '暂无有效倾角读数'
 		}
 	},
+	// #ifndef H5
 	onLoad() {
 		this._timers = []
 		this._pollTimer = null
 		this._lastPetLineAt = 0
 		this.hideNativeTab()
-		this.syncAll()
 	},
 	onShow() {
 		this._pageVisible = true
 		this.hideNativeTab()
 		this.dockPulse += 1
 		this.syncAll()
-		this.startAutoRefreshIfNeeded()
 
-		if (uni.getStorageSync('sproutsync_tilt')) {
+		if (!this.isRealMode && uni.getStorageSync('sproutsync_tilt')) {
 			this.playTilt()
 			uni.showModal({
 				title: `${this.plant.name}歪倒啦`,
@@ -639,6 +699,7 @@ export default {
 			this._timers = []
 		}
 	},
+	// #endif
 	methods: {
 		hideNativeTab() {
 			const app = typeof getApp === 'function' ? getApp() : null
@@ -675,33 +736,50 @@ export default {
 			if (savedLoc && Array.isArray(savedLoc.region) && savedLoc.region.length === 3) {
 				this.regionValue = savedLoc.region
 			}
-			this.dataMode = curPrefs.dataMode || 'demo'
-			const override = uni.getStorageSync('sproutsync_debug_override') || {}
-			this.sensorOverride = override
-			this.manualState = override.manualState || ''
 			motion.sync(this)
 			this.loadWeather()
+			this.syncBoundDataMode(true, curPrefs)
+		},
+		syncBoundDataMode(refresh = false, prefs = profile.getConnectionPrefs()) {
+			const changed = this.dataMode !== prefs.dataMode || this._liveBaseUrl !== prefs.baseUrl
+			if (!refresh && !changed) return
+			if (changed) {
+				this._liveRequest = null
+				this.liveOverview = null
+				this.liveError = ''
+				this.liveLoading = false
+				this.aiWhisperRemote = ''
+				this.aiDegraded = true
+				this.localLightPreview = false
+				this.tilted = false
+				this.waterPhase = state.WATER_FSM.IDLE
+				this.anim = 'none'
+			}
+			this._liveBaseUrl = prefs.baseUrl
+			this.dataMode = prefs.dataMode
+			this.sensorOverride = this.isRealMode ? {} : (uni.getStorageSync('sproutsync_debug_override') || {})
+			this.manualState = this.sensorOverride.manualState || ''
+			this.liveOverview = expireLiveOverview(this.liveOverview)
 			this.syncStage()
 			this.applySnapshot()
-			this.tryLoadRemoteAdvice()
 			if (this.isRealMode) {
 				this.refreshLiveData(false)
+			} else {
+				this.tryLoadRemoteAdvice()
 			}
-		},
-		syncBoundDataMode(refresh = false) {
-			const previousMode = this.dataMode
-			this.dataMode = profile.getConnectionPrefs().dataMode || 'demo'
-			if (!refresh && this.dataMode === previousMode) return
-			this.applySnapshot()
-			if (this.isRealMode) this.refreshLiveData(false)
 			this.startAutoRefreshIfNeeded()
 		},
 		startAutoRefreshIfNeeded() {
 			this.stopAutoRefresh()
-			const prefs = profile.getConnectionPrefs()
-			if (this._pageVisible && this.isRealMode && prefs.autoRefresh !== false) {
+			if (this._pageVisible && this.isRealMode) {
+				const autoRefresh = profile.getConnectionPrefs().autoRefresh !== false
 				this._pollTimer = setInterval(() => {
-					this.refreshLiveData(false)
+					const overview = expireLiveOverview(this.liveOverview)
+					if (overview !== this.liveOverview) {
+						this.liveOverview = overview
+						this.applySnapshot()
+					}
+					if (autoRefresh) this.refreshLiveData(false)
 				}, 4000)
 			}
 		},
@@ -712,38 +790,50 @@ export default {
 			}
 		},
 		async tryLoadRemoteAdvice() {
+			const isReal = this.isRealMode
+			const baseUrl = this._liveBaseUrl
 			const res = await fetchAiAdviceService({
 				sensor: this.sensor,
 				plant: this.plant,
 				weather: this.weather,
-				isReal: this.isRealMode && !this.liveError
+				isReal
 			})
+			if (this.isRealMode !== isReal || this._liveBaseUrl !== baseUrl) return
+			if (isReal && this.liveOverview?.onlineCount !== 3) return
 			this.aiDegraded = !!res.degraded
 			this.aiWhisperRemote = res.degraded ? '' : res.whisper
 		},
 		async refreshLiveData(showFeedback) {
-			if (this.liveLoading) return
+			if (!this.isRealMode || this.liveLoading) return
+			const request = {}
+			this._liveRequest = request
 			this.liveLoading = true
 			try {
-				const overview = await fetchLiveOverview({ source: 'REAL', limit: 8 })
+				const overview = await fetchLiveOverview({ source: 'REAL', limit: 8, baseUrl: this._liveBaseUrl })
+				if (this._liveRequest !== request) return
+				const hadAllNodes = this.liveOverview?.onlineCount === 3
 				this.liveOverview = overview
 				this.liveError = ''
 				this.applySnapshot()
+				if (overview.onlineCount === 3 && (!hadAllNodes || showFeedback)) this.tryLoadRemoteAdvice()
 				if (showFeedback) {
 					haptics.tapLight()
 					uni.showToast({ title: '已同步最新状态', icon: 'none', duration: 1200 })
 				}
 			} catch (e) {
+				if (this._liveRequest !== request) return
+				this.liveOverview = null
 				this.liveError = (e && e.message) || '后端暂未连接'
+				this.applySnapshot()
 				if (showFeedback) {
 					uni.showToast({ title: '暂未连上后端服务', icon: 'none', duration: 1600 })
 				}
 			} finally {
-				this.liveLoading = false
+				if (this._liveRequest === request) this.liveLoading = false
 			}
 		},
 		syncStage() {
-			const override = uni.getStorageSync('sproutsync_stage')
+			const override = this.isRealMode ? '' : uni.getStorageSync('sproutsync_stage')
 			const days = (this.plant && this.plant.daysTogether) || 0
 			const stage = override || state.deriveStage(days)
 			this.stage = stage
@@ -842,7 +932,11 @@ export default {
 		applySnapshot() {
 			let sensor
 			if (this.isRealMode) {
-				sensor = Object.assign({}, this.liveOverview?.sensor)
+				sensor = this.liveError ? emptyLiveSensor() : (this.liveOverview?.sensor || emptyLiveSensor())
+				if (this.liveOverview?.onlineCount !== 3) {
+					this.aiWhisperRemote = ''
+					this.aiDegraded = true
+				}
 			} else {
 				const override = this.sensorOverride || {}
 				const sensorOnly = {}
@@ -853,7 +947,15 @@ export default {
 			}
 
 			const stateKey = state.derivePlantState(sensor, this.isRealMode ? '' : this.manualState)
-			const btn = state.deriveWaterButton(sensor, stateKey)
+			let btn = state.deriveWaterButton(sensor, stateKey)
+			if (this.isRealMode) {
+				const unavailable = this.liveOverview?.offlineNodes.filter((id) => id === 'B' || id === 'C') || []
+				if (unavailable.length) {
+					btn.reason = `板 ${unavailable.join('、')} 未上电或已离线，已暂停浇水`
+				} else if (btn.enabled) {
+					btn = { ...btn, enabled: false, reason: '小程序暂未接入实机手动浇水' }
+				}
+			}
 			const pres = state.getPresentation(stateKey)
 
 			this.sensor = sensor
@@ -867,7 +969,8 @@ export default {
 			uni.setStorageSync('sproutsync_active_snapshot', {
 				sensor,
 				weather: this.weather,
-				isReal: this.isRealMode && !this.liveError,
+				isReal: this.isRealMode,
+				expiresAt: this.liveOverview?.expiresAt || null,
 				updatedAt: Date.now()
 			})
 		},
@@ -877,11 +980,14 @@ export default {
 				this.refreshLiveData(true)
 			} else {
 				uni.showToast({
-					title: '当前为演示预览，可在「我的 → 实验室」切换实时连线',
+					title: '可在「我的 → 实验室」关闭演示预览',
 					icon: 'none',
 					duration: 2000
 				})
 			}
+		},
+		onOfflineBannerTap() {
+			if (this.liveError) this.onPetLongPress()
 		},
 		onPetTap() {
 			if (this.tilted) { this.onStraighten(); return }
@@ -903,6 +1009,10 @@ export default {
 		},
 		onToggleLight() {
 			haptics.tapMedium()
+			if (this.isRealMode) {
+				uni.showToast({ title: '实机补光由控制板管理', icon: 'none' })
+				return
+			}
 			this.localLightPreview = !this.localLightPreview
 			this.bubbleText = this.localLightPreview
 				? '暖暖的柔光洒下来了，好舒服～'
@@ -930,18 +1040,21 @@ export default {
 		onDialogTap() {},
 		onWaterConfirm() {
 			if (!state.canTransition(this.waterPhase, state.WATER_FSM.WAITING)) return
+			if (this.isRealMode || !this.waterBtn.enabled) {
+				this.onWaterCancel()
+				return
+			}
 			haptics.tapMedium()
 			this.waterPhase = state.WATER_FSM.WAITING
 			this.anim = 'water'
 			this.bubbleText = '咕噜咕噜… 好清甜的水！'
 
 			this.later(() => {
-				if (!this.isRealMode) {
-					this.sensorOverride = Object.assign({}, this.sensorOverride, {
-						soilMoisturePct: 76,
-						pumpMode: 'COOLDOWN'
-					})
-				}
+				if (this.isRealMode || this.waterPhase !== state.WATER_FSM.WAITING) return
+				this.sensorOverride = Object.assign({}, this.sensorOverride, {
+					soilMoisturePct: 76,
+					pumpMode: 'COOLDOWN'
+				})
 				this.waterPhase = state.WATER_FSM.DONE
 				this.anim = 'none'
 				this.applySnapshot()
@@ -1009,6 +1122,7 @@ export default {
 			const saved = profile.saveConnectionPrefs({ baseUrl: clean })
 			this.gateBaseUrl = saved.baseUrl
 			this.gateBaseUrlInput = saved.baseUrl
+			this.syncBoundDataMode(true, saved)
 			uni.request({
 				url: saved.baseUrl + '/health',
 				method: 'GET',
@@ -1168,6 +1282,11 @@ export default {
 	background: var(--clay-soft);
 	border-color: rgba(200, 90, 50, 0.24);
 }
+.offline-ribbon {
+	background: #fbf5ec;
+	border-color: #ecdfcf;
+}
+.offline-ribbon .guard-text { flex: 1; color: #80532e; }
 .bind-hint {
 	display: flex;
 	align-items: center;
@@ -1263,9 +1382,7 @@ export default {
 	font-size: 20rpx;
 	color: var(--muted);
 	margin-top: 8rpx;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	line-height: 1.4;
 }
 
 .soil-bar {

@@ -252,12 +252,6 @@ export async function syncSessionFromServer() {
 			saveLocalCareRules(res.careProfile.values, res.careProfile.revision)
 		}
 	}
-	if (res && res.chamber && res.chamber.source === 'REAL') {
-		const prefs = getConnectionPrefs()
-		if (!prefs.dataModeManual && prefs.dataMode !== 'real') {
-			saveConnectionPrefs({ dataMode: 'real' })
-		}
-	}
 	return res
 }
 
@@ -337,11 +331,6 @@ export async function bindChamberRemote({ method, payload, claimCode, plantName,
 	saveBoundChamber(res.chamber || null)
 	if (res.chamber && res.chamber.source === 'REAL') {
 		saveConnectionPrefs({ dataMode: 'real', dataModeManual: false })
-	} else if (res.chamber && res.chamber.source === 'SIM') {
-		const prefs = getConnectionPrefs()
-		if (!prefs.dataModeManual && prefs.dataMode !== 'demo') {
-			saveConnectionPrefs({ dataMode: 'demo' })
-		}
 	}
 	if (res.plant) {
 		saveProfile({

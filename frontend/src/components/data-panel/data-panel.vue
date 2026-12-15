@@ -21,7 +21,7 @@
 			<view v-for="row in raw" :key="row.label" class="panel-row">
 				<text class="row-label">{{ row.label }}</text>
 				<text class="row-value num-tabular">{{ row.value }}</text>
-				<text class="row-q" :class="'q-' + row.quality">{{ qualityText(row.quality) }}</text>
+				<text class="row-q" :class="'q-' + row.quality">{{ row.status || qualityText(row.quality) }}</text>
 			</view>
 		</view>
 	</view>
@@ -29,15 +29,8 @@
 
 <script>
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
+import { qualityLabel } from '@/utils/format.js'
 import * as haptics from '@/utils/haptics.js'
-
-const Q_LABELS = {
-	ok: '正常',
-	stale: '已过期',
-	invalid: '待校验',
-	not_installed: '待接入',
-	calibrating: '校准中'
-}
 
 export default {
 	name: 'data-panel',
@@ -51,7 +44,7 @@ export default {
 	},
 	computed: {
 		sourceText() {
-			return this.isReal ? '实时数据' : '演示预览'
+			return this.isReal ? '实机读数' : '演示预览'
 		}
 	},
 	methods: {
@@ -60,7 +53,9 @@ export default {
 			this.expanded = !this.expanded
 		},
 		qualityText(q) {
-			return Q_LABELS[q] || q
+			if (q === 'invalid') return '待校验'
+			if (q === 'not_installed') return '待接入'
+			return qualityLabel(q)
 		}
 	}
 }
@@ -135,5 +130,5 @@ export default {
 .row-q { font-size: 19rpx; font-weight: 600; padding: 4rpx 14rpx; border-radius: 999rpx; flex-shrink: 0; }
 .q-ok { color: var(--jade-deep); background: var(--jade-soft); }
 .q-not_installed { color: var(--amber-deep); background: var(--amber-soft); }
-.q-stale, .q-invalid, .q-calibrating { color: var(--muted); background: rgba(122, 146, 132, 0.14); }
+.q-stale, .q-offline, .q-invalid, .q-calibrating { color: var(--muted); background: rgba(122, 146, 132, 0.14); }
 </style>
