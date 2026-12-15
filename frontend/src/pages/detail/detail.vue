@@ -1,4 +1,8 @@
 <template>
+	<!-- #ifdef H5 -->
+	<view></view>
+	<!-- #endif -->
+	<!-- #ifndef H5 -->
 	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }">
 		<view class="ambient-orb ambient-orb--sun orb-1"></view>
 
@@ -12,27 +16,30 @@
 		<view class="content">
 			<!-- 图 2 + 图 3 同款可审计构成柱图 & 多维折线图 -->
 			<audit-charts
+				v-if="analytics && analytics.daily.length"
 				:analytics="analytics"
 				:days="days"
 				@change-days="onChangeDays"
 			/>
+			<view v-else class="audit-empty glass-card">{{ isRealMode ? '暂无实时养护数据' : '养护记录加载中…' }}</view>
 
 			<!-- 近期养护记录时间线 -->
 			<view class="section-head">
 				<text class="section-title">近期养护事件</text>
 				<text class="section-badge" :class="{ real: isRealMode }">
-					{{ isRealMode ? '已含最新实测' : '演示记录' }}
+					{{ isRealMode ? (diaryList.length ? '实测记录' : '暂无实测记录') : '演示记录' }}
 				</text>
 			</view>
 
 			<diary-item v-for="item in diaryList" :key="item.id" :item="item" />
 
 			<!-- 折叠详细环境读数 -->
-			<data-panel :raw="rawRows" :is-real="isRealMode" />
+			<data-panel v-if="rawRows.length" :raw="rawRows" :is-real="isRealMode" />
 		</view>
 
 		<floating-dock active="diary" :plant-name="plant.name" />
 	</view>
+	<!-- #endif -->
 </template>
 
 <script>
@@ -43,6 +50,10 @@ import * as haptics from '@/utils/haptics.js'
 import { fetchLiveOverview } from '@/api/live.js'
 import { fetchAnalyticsService } from '@/api/services.js'
 
+// #ifdef H5
+import { getAuthToken } from '@/api/account.js'
+import { navigateWeb } from '@/utils/web-routes.js'
+// #endif
 import TopBar from '@/components/top-bar/top-bar.vue'
 import FloatingDock from '@/components/floating-dock/floating-dock.vue'
 import AuditCharts from '@/components/audit-charts/audit-charts.vue'
@@ -51,19 +62,27 @@ import DataPanel from '@/components/data-panel/data-panel.vue'
 
 export default {
 	name: 'detail-page',
-	components: { TopBar, FloatingDock, AuditCharts, DiaryItem, DataPanel },
+	components: {
+		TopBar,
+		FloatingDock,
+		AuditCharts,
+		DiaryItem,
+		DataPanel
+	},
+	// #ifdef H5
+	created() {
+		if (!getAuthToken()) {
+			navigateWeb('/login?redirect=%2Fconsole%2Frecords', { replace: true })
+		} else {
+			navigateWeb('/console/records', { replace: true })
+		}
+	},
+	// #endif
 	data() {
 		return {
 			plant: profile.DEFAULT_PROFILE,
 			days: 7,
-			analytics: {
-				days: 7,
-				isLive: false,
-				rangeText: '',
-				formulaNote: '满分 100 = 光照达标(40) + 水分舒适(40) + 守护稳定(20)',
-				daily: [],
-				breakdown: []
-			},
+			analytics: null,
 			reduceMotion: false,
 			dataMode: 'demo',
 			liveOverview: null
@@ -71,48 +90,48 @@ export default {
 	},
 	computed: {
 		isRealMode() {
-			return this.dataMode === 'real' && !!this.liveOverview
+			return this.dataMode === 'real'
 		},
 		diaryList() {
-			const name = this.plant.name || '沐芽'
-			const base = mock.DIARY.map((item) => ({
-				...item,
-				text: item.text.replace(/沐芽/g, name)
-			}))
-			if (this.isRealMode && this.liveOverview) {
-				const liveEntries = []
-				const b = this.liveOverview.nodes?.B?.latest
-				const c = this.liveOverview.nodes?.C
-				if (b && b.feedbackLux != null) {
-					liveEntries.push({
-						id: 'live-b-' + b.seq,
-						date: this.formatShortTime(b.receivedAt),
-						text: `养成舱记录到补光区参考光照 ${Math.round(b.feedbackLux)} lx，通信稳定。`,
-						mood: b.feedbackLux < 2000 ? 'lowLight' : 'happy',
-						tag: '实测'
-					})
-				}
-				if (c && c.latest) {
-					const coverText = c.rawCover === 'CLOSED'
-						? '舱盖合好'
-						: c.rawCover === 'OPEN'
-							? '检测到开盖照料'
-							: '舱盖状态待确认'
-					liveEntries.push({
-						id: 'live-c-' + c.latest.seq,
-						date: this.formatShortTime(c.latest.receivedAt),
-						text: `${coverText}（当前倾角 ${Number(c.latest.pitchDeg || 0).toFixed(1)}°）。`,
-						mood: c.rawCover === 'CLOSED' ? 'happy' : 'maint',
-						tag: '实测'
-					})
-				}
-				return liveEntries.concat(base)
+			if (!this.isRealMode) {
+				const name = this.plant.name || '沐芽'
+				return mock.DIARY.map((item) => ({
+					...item,
+					text: item.text.replace(/沐芽/g, name)
+				}))
 			}
-			return base
+			const liveEntries = []
+			const b = this.liveOverview?.nodes?.B?.latest
+			const c = this.liveOverview?.nodes?.C
+			if (b && b.feedbackLux != null) {
+				liveEntries.push({
+					id: 'live-b-' + b.seq,
+					date: this.formatShortTime(b.receivedAt),
+					text: `养成舱记录到补光区参考光照 ${Math.round(b.feedbackLux)} lx，通信稳定。`,
+					mood: b.feedbackLux < 2000 ? 'lowLight' : 'happy',
+					tag: '实测'
+				})
+			}
+			if (c && c.latest) {
+				const coverText = c.rawCover === 'CLOSED'
+					? '舱盖合好'
+					: c.rawCover === 'OPEN'
+						? '检测到开盖照料'
+						: '舱盖状态待确认'
+				liveEntries.push({
+					id: 'live-c-' + c.latest.seq,
+					date: this.formatShortTime(c.latest.receivedAt),
+					text: `${coverText}（当前倾角 ${Number(c.latest.pitchDeg || 0).toFixed(1)}°）。`,
+					mood: c.rawCover === 'CLOSED' ? 'happy' : 'maint',
+					tag: '实测'
+				})
+			}
+			return liveEntries
 		},
 		rawRows() {
-			if (this.isRealMode && this.liveOverview && this.liveOverview.sensor) {
-				const s = this.liveOverview.sensor
+			if (this.isRealMode) {
+				const s = this.liveOverview?.sensor
+				if (!s) return []
 				const q = s.quality || {}
 				const coverText = s.coverState === 'CLOSED' ? '已闭合' : (s.coverState === 'OPEN' ? '已打开' : '待确认')
 				return [
@@ -162,7 +181,9 @@ export default {
 		motion.sync(this)
 		this.plant = profile.getProfile()
 		const prefs = profile.getConnectionPrefs()
-		this.dataMode = prefs.dataMode || 'demo'
+		const dataMode = prefs.dataMode || 'demo'
+		if (this.dataMode !== dataMode) this.analytics = null
+		this.dataMode = dataMode
 		this.loadAll()
 	},
 	methods: {
@@ -179,11 +200,9 @@ export default {
 			await this.loadAnalytics()
 		},
 		async loadAnalytics() {
-			this.analytics = await fetchAnalyticsService({
-				days: this.days,
-				source: this.isRealMode ? 'REAL' : 'SIM',
-				liveHistory: this.liveOverview ? this.liveOverview.history : null
-			})
+			const { days, isRealMode } = this
+			const analytics = await fetchAnalyticsService({ days, source: isRealMode ? 'REAL' : 'SIM' })
+			if (this.days === days && this.isRealMode === isRealMode) this.analytics = analytics
 		},
 		onChangeDays(d) {
 			if (this.days === d) return
@@ -231,4 +250,5 @@ export default {
 	border-radius: 999rpx;
 }
 .section-badge.real { color: var(--pine-deep); background: var(--pine-soft); }
+.audit-empty { padding: 26rpx; color: var(--muted); font-size: 24rpx; }
 </style>

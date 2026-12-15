@@ -13,17 +13,11 @@
  *   3. 微信小程序定位优先使用 uni.getFuzzyLocation（更易过审、查天气精度足够）。
  */
 import { getConnectionPrefs } from '@/utils/profile.js'
+import { getAuthToken } from '@/api/account.js'
 import * as advisor from '@/utils/advisor.js'
 
 const LOCATION_KEY = 'sproutsync_weather_location'
-
-export const CITY_PRESETS = [
-	{ name: '重庆', lat: 29.563, lon: 106.5516 },
-	{ name: '杭州', lat: 30.2741, lon: 120.1551 },
-	{ name: '北京', lat: 39.9042, lon: 116.4074 },
-	{ name: '上海', lat: 31.2304, lon: 121.4737 },
-	{ name: '深圳', lat: 22.5431, lon: 114.0579 }
-]
+const LAST_LIVE_WEATHER_KEY = 'sproutsync_last_live_weather'
 
 function resolveV1Url(path, overrideBaseUrl) {
 	const prefs = getConnectionPrefs()
@@ -50,15 +44,19 @@ function v1Request(path, { method = 'GET', data, timeoutMs = 8000, baseUrl } = {
 			reject(new Error('服务响应超时'))
 		}, timeoutMs + 300)
 
+		const header = {
+			'content-type': 'application/json',
+			'cache-control': 'no-cache'
+		}
+		const token = getAuthToken()
+		if (token) header.authorization = 'Bearer ' + token
+
 		uni.request({
 			url,
 			method,
 			data,
 			timeout: timeoutMs,
-			header: {
-				'content-type': 'application/json',
-				'cache-control': 'no-cache'
-			},
+			header,
 			success: (res) => {
 				if (settled) return
 				settled = true
@@ -82,7 +80,7 @@ function v1Request(path, { method = 'GET', data, timeoutMs = 8000, baseUrl } = {
 export function getSavedLocation() {
 	const saved = uni.getStorageSync(LOCATION_KEY)
 	if (saved && typeof saved === 'object') return saved
-	return { mode: 'city', city: '重庆', lat: 29.563, lon: 106.5516 }
+	return { mode: 'city', city: '重庆·北碚', lat: 29.8254, lon: 106.4379 }
 }
 
 export function saveLocation(loc) {
@@ -90,88 +88,169 @@ export function saveLocation(loc) {
 	return loc
 }
 
-/** 请求微信模糊定位（或 H5 定位）以获取当前位置实况天气 */
+function isLiveWeather(w) {
+	return w && w.type && w.temp != null && w.temp !== '' && Number.isFinite(Number(w.temp)) &&
+		w.source !== 'FALLBACK' && w.source !== 'DEMO'
+}
+
+export function getLastLiveWeather() {
+	const saved = uni.getStorageSync(LAST_LIVE_WEATHER_KEY)
+	return isLiveWeather(saved) ? saved : null
+}
+
+export function getWeatherFallback(locOverride) {
+	const lastLive = getLastLiveWeather()
+	if (lastLive) {
+		return { ...lastLive, isLive: true, keptLastLive: true, failed: true }
+	}
+	const loc = locOverride || getSavedLocation()
+	return {
+		type: 'cloudy',
+		label: '待更新',
+		temp: '--',
+		humidity: null,
+		city: loc.city && loc.city !== '当前位置' ? loc.city : '重庆·北碚',
+		source: 'FALLBACK',
+		isLive: false,
+		keptLastLive: false,
+		failed: true
+	}
+}
+
+function saveGpsLocation(latitude, longitude) {
+	const prev = getSavedLocation()
+	const city = prev.city && prev.city !== '当前位置' ? prev.city : getLastLiveWeather()?.city
+	return saveLocation({
+		mode: 'gps',
+		city: city || '当前位置',
+		lat: Number(Number(latitude).toFixed(4)),
+		lon: Number(Number(longitude).toFixed(4))
+	})
+}
+
+/** 从微信原生省市区滚轮结果保存地区（零隐私权限审核） */
+export function saveRegionLocation(regionArray) {
+	const arr = Array.isArray(regionArray) ? regionArray : []
+	const prov = String(arr[0] || '').trim().replace(/(?:省|市|自治区|特别行政区)$/, '')
+	const city = String(arr[1] || '').trim().replace(/(?:市|地区|自治州|盟)$/, '')
+	const area = String(arr[2] || '').trim().replace(/(?:区|县|市)$/, '') || String(arr[2] || '').trim()
+	const major = city && !/^市辖区|县|省直辖/.test(city) ? city : prov
+	let label = area || major || '重庆'
+	if (major && area && major !== area) {
+		label = `${major}·${area}`
+	} else if (prov && area && prov !== area) {
+		label = `${prov}·${area}`
+	}
+	return saveLocation({ mode: 'region', city: label, region: arr, lat: null, lon: null })
+}
+
+/** 获取模糊定位（微信小程序使用已过审的 wx.getFuzzyLocation，H5 使用浏览器地理定位） */
 export function requestUserLocation() {
 	return new Promise((resolve, reject) => {
 		// #ifdef MP-WEIXIN
+		const finishMpLoc = (res) => {
+			if (res && res.latitude != null && res.longitude != null) {
+				resolve(saveGpsLocation(res.latitude, res.longitude))
+				return true
+			}
+			return false
+		}
 		if (typeof uni.getFuzzyLocation === 'function') {
 			uni.getFuzzyLocation({
 				type: 'wgs84',
 				success: (res) => {
-					const loc = saveLocation({
-						mode: 'gps',
-						city: '当前位置',
-						lat: Number(res.latitude.toFixed(4)),
-						lon: Number(res.longitude.toFixed(4))
-					})
-					resolve(loc)
+					if (!finishMpLoc(res)) reject(new Error('未获取到有效位置坐标'))
 				},
-				fail: (err) => reject(new Error((err && err.errMsg) || '未获得位置权限'))
+				fail: (err) => {
+					const msg = String((err && err.errMsg) || '')
+					if (/frequently|often|limit|30s/i.test(msg)) {
+						reject(new Error('定位请求过于频繁，请直接使用上次位置或稍后再试'))
+					} else if (/auth deny|authorize|permission/i.test(msg)) {
+						reject(new Error('未授权位置权限，可使用下方手动选择省市区'))
+					} else {
+						reject(new Error(msg || '暂时无法获取当前位置，可使用下方手动选择省市区'))
+					}
+				}
 			})
 			return
 		}
+		if (typeof wx !== 'undefined' && typeof wx.getFuzzyLocation === 'function') {
+			wx.getFuzzyLocation({
+				type: 'wgs84',
+				success: (res) => {
+					if (!finishMpLoc(res)) reject(new Error('未获取到有效位置坐标'))
+				},
+				fail: (err) => {
+					const msg = String((err && err.errMsg) || '')
+					reject(new Error(msg || '暂时无法获取当前位置，可使用下方手动选择省市区'))
+				}
+			})
+			return
+		}
+		reject(new Error('当前微信基础库版本过低，请使用下方手动选择省市区'))
+		return
 		// #endif
 
 		// #ifdef H5
 		if (typeof navigator !== 'undefined' && navigator.geolocation) {
 			navigator.geolocation.getCurrentPosition(
 				(pos) => {
-					const loc = saveLocation({
-						mode: 'gps',
-						city: '当前位置',
-						lat: Number(pos.coords.latitude.toFixed(4)),
-						lon: Number(pos.coords.longitude.toFixed(4))
-					})
-					resolve(loc)
+					resolve(saveGpsLocation(pos.coords.latitude, pos.coords.longitude))
 				},
-				() => reject(new Error('浏览器未开启定位权限，请直接选择城市')),
+				() => reject(new Error('浏览器未开启定位权限，请刷新或使用微信小程序选区')),
 				{ timeout: 6000 }
 			)
 			return
 		}
 		// #endif
 
-		reject(new Error('当前环境不支持定位，请直接选择城市'))
+		reject(new Error('请通过地区选择器切换当前所在省市区'))
 	})
 }
 
-/** 拉取实时天气（优先后端和风天气代理，不可用时自动降级示例天气） */
+/** 拉取实时天气（支持经纬度并行反查真实区县名，不可用时自动降级） */
 export async function fetchWeatherService(locOverride) {
 	const loc = locOverride || getSavedLocation()
-	const query = loc.lat != null && loc.lon != null
-		? `?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(loc.lon)}&city=${encodeURIComponent(loc.city || '')}`
-		: `?city=${encodeURIComponent(loc.city || '重庆')}`
+	let query
+	if (loc.lat != null && loc.lon != null) {
+		const resolveFlag = loc.mode === 'gps' || !loc.city || loc.city === '当前位置' ? '&resolveCity=1' : ''
+		const cityPart = loc.city && loc.city !== '当前位置' ? `&city=${encodeURIComponent(loc.city)}` : ''
+		query = `?lat=${encodeURIComponent(loc.lat)}&lon=${encodeURIComponent(loc.lon)}${cityPart}${resolveFlag}`
+	} else {
+		query = `?city=${encodeURIComponent(loc.city || '重庆·北碚')}`
+	}
 
 	try {
-		const res = await v1Request('/api/v1/weather' + query, { timeoutMs: 5000 })
-		if (res && res.type && res.temp != null) {
-			return {
+		const res = await v1Request('/api/v1/weather' + query, { timeoutMs: 8500 })
+		if (isLiveWeather(res)) {
+			const resolvedCity = res.city || loc.city || '当前位置'
+			if (loc.mode === 'gps' && resolvedCity !== '当前位置') {
+				const current = getSavedLocation()
+				if (current.mode === 'gps' && current.lat === loc.lat && current.lon === loc.lon) {
+					saveLocation({ ...current, city: resolvedCity })
+				}
+			}
+			const weather = {
 				type: res.type,
 				label: res.label || '晴',
 				temp: Math.round(Number(res.temp)),
-				humidity: res.humidity != null ? Math.round(Number(res.humidity)) : null,
-				city: res.city || loc.city || '当前位置',
+				humidity: res.humidity != null && Number.isFinite(Number(res.humidity))
+					? Math.round(Number(res.humidity)) : null,
+				city: resolvedCity,
 				source: res.source || 'QWEATHER',
-				isLive: res.source !== 'FALLBACK' && res.source !== 'DEMO',
+				isLive: true,
+				keptLastLive: false,
+				failed: false,
 				updatedAt: res.updatedAt || new Date().toISOString()
 			}
+			uni.setStorageSync(LAST_LIVE_WEATHER_KEY, weather)
+			return weather
 		}
 	} catch (e) {
-		// 后端尚未上线和风天气代理，诚实降级为示例数据
+		// 请求异常时优先保留本机上次实况。
 	}
 
-	const savedMock = uni.getStorageSync('sproutsync_weather') || 'sunny'
-	const labels = { sunny: '晴', cloudy: '多云', rainy: '小雨', night: '晴夜' }
-	return {
-		type: savedMock,
-		label: labels[savedMock] || '晴',
-		temp: 22,
-		humidity: 54,
-		city: loc.city || '重庆',
-		source: 'DEMO',
-		isLive: false,
-		updatedAt: null
-	}
+	return getWeatherFallback(loc)
 }
 
 /** 拉取个性化 AI 建议（优先后端真大模型，未上线或超时降级本地规则引擎） */
@@ -271,7 +350,7 @@ export async function sendAiChatService({ question, history = [], sensor, plant,
  * 构建可审计的 7 天 / 30 天养护构成数据与多维趋势线
  * 评分公开透明：总分 100 = 光照达标(0-40) + 水分舒适(0-40) + 守护稳定(0-20)
  */
-export async function fetchAnalyticsService({ days = 7, source = 'SIM', liveHistory = null } = {}) {
+export async function fetchAnalyticsService({ days = 7, source = 'SIM' } = {}) {
 	try {
 		const res = await v1Request(`/api/v1/analytics?days=${days}&source=${source}`, { timeoutMs: 5000 })
 		if (res && Array.isArray(res.daily) && res.daily.length) {
@@ -282,7 +361,10 @@ export async function fetchAnalyticsService({ days = 7, source = 'SIM', liveHist
 			}
 		}
 	} catch (e) {
-		// 后端聚合接口不可达时使用本地透明模型
+		// 后端聚合接口不可达时，实机等待同步，演示模式使用本地样本。
+	}
+	if (source === 'REAL') {
+		return { days, isLive: false, rangeText: '暂无实时养护数据', daily: [], breakdown: [] }
 	}
 
 	const count = days === 30 ? 12 : 7
@@ -297,31 +379,12 @@ export async function fetchAnalyticsService({ days = 7, source = 'SIM', liveHist
 		{ light: 38, water: 35, guard: 20, lux: 3280, soil: 48, note: '晨光透亮、土壤舒适、守护在线' }
 	]
 
-	// 若处于实时模式且后端已有真实 B/C 遥测历史，把最新一天直接用实测值覆写
-	const hasRealB = !!(liveHistory && Array.isArray(liveHistory.B) && liveHistory.B.length)
-	const hasRealA = !!(liveHistory && Array.isArray(liveHistory.A) && liveHistory.A.length)
 	const daily = []
 
 	for (let i = count - 1; i >= 0; i--) {
 		const d = new Date(today.getTime() - i * 86400000)
 		const label = `${d.getMonth() + 1}月${d.getDate()}日`
-		const base = sampleProfiles[(count - 1 - i) % sampleProfiles.length]
-		let light = base.light
-		let water = base.water
-		let guard = base.guard
-		let lux = base.lux
-		let soil = base.soil
-		let note = base.note
-
-		if (i === 0 && (hasRealA || hasRealB)) {
-			const latestLux = hasRealA ? Number(liveHistory.A[0].lux || 0) : Number(liveHistory.B[0].feedbackLux || 0)
-			lux = Math.round(latestLux)
-			light = Math.min(40, Math.max(8, Math.round((latestLux / 3000) * 40)))
-			water = 0 // 土壤探头未接入时诚实记 0（不编造）
-			soil = 0
-			guard = 14
-			note = `实测参考光照 ${lux} lx；土壤探头待接入，按实测维度公开计分`
-		}
+		const { light, water, guard, lux, soil, note } = sampleProfiles[(count - 1 - i) % sampleProfiles.length]
 
 		daily.push({
 			date: label,
@@ -343,7 +406,7 @@ export async function fetchAnalyticsService({ days = 7, source = 'SIM', liveHist
 
 	return {
 		days,
-		isLive: hasRealA || hasRealB,
+		isLive: false,
 		rangeText: `${today.getFullYear()}/${daily[0].shortDate} – ${today.getFullYear()}/${daily[daily.length - 1].shortDate}`,
 		formulaNote: '满分 100 = 光照达标(40) + 水分舒适(40) + 守护稳定(20)',
 		daily,

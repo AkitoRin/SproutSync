@@ -1,4 +1,8 @@
 <template>
+	<!-- #ifdef H5 -->
+	<web-landing :initial-modal-open="false" />
+	<!-- #endif -->
+	<!-- #ifndef H5 -->
 	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }">
 		<!-- 极克制暖调画廊晨光微晕 -->
 		<view class="ambient-orb ambient-orb--sun orb-1"></view>
@@ -31,6 +35,15 @@
 				</view>
 			</view>
 
+			<!-- 未绑定养成舱轻量引导条（不阻挡预览，点击直达绑定板 B） -->
+			<view v-if="!boundChamber" class="bind-hint glass-card" hover-class="btn-press" @click="goBindChamber">
+				<view class="bind-hint-ico">
+					<ui-icon name="nfc" :size="26" color="#256f4a" />
+				</view>
+				<text class="bind-hint-text">尚未绑定养成舱 · 轻触通过 NFC / 设备码绑定控制板 B</text>
+				<ui-icon name="chevron" :size="22" color="#9ba3aa" />
+			</view>
+
 			<!-- 开盖 / 安全保护提示条 -->
 			<view v-if="guardBannerText" class="guard-ribbon glass-card">
 				<view class="guard-icon">
@@ -39,10 +52,15 @@
 				<text class="guard-text">{{ guardBannerText }}</text>
 			</view>
 
-			<!-- 主角舞台：沐芽盆栽 + 可点击定位的天气角标 -->
+			<!-- 主角舞台：沐芽盆栽 + 当前位置天气角标 -->
 			<view class="hero-stage">
 				<view class="weather-slot" @click="openWeatherSheet">
-					<weather-badge :type="weather.type" :label="weather.label" :temp="weather.temp" />
+					<weather-badge
+						:type="weather.type"
+						:label="weather.label"
+						:temp="weather.temp"
+						:city="weather.city"
+					/>
 				</view>
 
 				<plant-pet
@@ -174,35 +192,52 @@
 			:reduce-motion="reduceMotion"
 		/>
 
-		<!-- 实时天气与位置授权抽屉 -->
+		<!-- 当前位置天气定位抽屉（克制极简，只服务植物养护场景） -->
 		<view v-if="showWeatherSheet" class="sheet-mask" @click="closeWeatherSheet">
 			<view class="sheet-panel glass-card glass-card--strong" @click.stop>
 				<view class="sheet-handle"></view>
 				<view class="weather-sheet-head">
-					<view>
-						<view class="weather-city">{{ weather.city || '重庆' }} · {{ weather.label }}</view>
+					<view class="weather-head-left">
+						<view class="weather-city">{{ weather.city || '当前位置' }} · {{ weather.label }}</view>
 						<view class="weather-source">
-							{{ weather.isLive ? '和风天气实时实况' : '示例天气（待后端接入和风 Key 后自动变实况）' }}
+							{{ weather.humidity != null
+								? `室外湿度 ${weather.humidity}% · 用于辅助生成养护建议`
+								: '结合所在位置室外环境，辅助生成养护建议' }}
 						</view>
 					</view>
-					<text class="weather-big-temp num-tabular">{{ weather.temp }}°C</text>
+					<text class="weather-big-temp num-tabular">{{ weather.temp == null || weather.temp === '--' ? '--' : weather.temp + '°C' }}</text>
 				</view>
 
-				<view class="loc-btn btn btn--primary" hover-class="btn-press" @click="onLocateWeather">
-					<ui-icon name="wifi" :size="28" color="#ffffff" />
-					<text>{{ locating ? '正在获取定位与实况…' : '定位获取当前位置天气' }}</text>
+				<!-- #ifdef MP-WEIXIN -->
+				<view
+					class="loc-btn btn btn--primary"
+					:class="{ 'loc-btn--busy': locating }"
+					hover-class="btn-press"
+					@click="onLocateWeather"
+				>
+					<view v-if="locating" class="btn-spinner"></view>
+					<ui-icon v-else name="pin" :size="28" color="#ffffff" />
+					<text>{{ locating ? '正在定位并更新天气…' : '获取当前位置更新天气' }}</text>
 				</view>
+				<picker mode="region" :value="regionValue" @change="onRegionChange">
+					<view class="region-fallback-link" hover-class="btn-press">
+						<text>或手动切换所在省市区 ›</text>
+					</view>
+				</picker>
+				<!-- #endif -->
 
-				<view class="city-label">或手动切换城市</view>
-				<view class="city-chips">
-					<view
-						v-for="c in cityPresets"
-						:key="c.name"
-						class="city-chip"
-						:class="{ active: weather.city === c.name }"
-						@click="onSelectCity(c)"
-					>{{ c.name }}</view>
+				<!-- #ifdef H5 -->
+				<view
+					class="loc-btn btn btn--primary"
+					:class="{ 'loc-btn--busy': locating }"
+					hover-class="btn-press"
+					@click="onLocateWeather"
+				>
+					<view v-if="locating" class="btn-spinner"></view>
+					<ui-icon v-else name="pin" :size="28" color="#ffffff" />
+					<text>{{ locating ? '正在定位并更新天气…' : '定位更新当前位置天气' }}</text>
 				</view>
+				<!-- #endif -->
 			</view>
 		</view>
 
@@ -225,7 +260,99 @@
 				</view>
 			</view>
 		</view>
+
+		<!-- #ifdef MP-WEIXIN -->
+		<!-- 小程序新用户入舱引导门禁：步骤 1 微信注册/登录 → 步骤 2 NFC/扫码绑定控制板 B -->
+		<view v-if="showMpOnboardingGate" class="mp-gate-mask">
+			<view class="mp-gate-scroll">
+				<view class="mp-gate-card glass-card glass-card--strong">
+					<view class="mp-gate-brand">
+						<ui-icon name="sprout-color" :size="58" />
+					</view>
+					<view class="mp-gate-steps">
+						<view class="mp-step-pill" :class="{ active: !mpUser, done: !!mpUser }">1. 微信登录</view>
+						<view class="mp-step-sep"></view>
+						<view class="mp-step-pill" :class="{ active: !!mpUser && !boundChamber }">2. 绑定板 B</view>
+					</view>
+
+					<!-- 步骤 1：未登录 -->
+					<template v-if="!mpUser">
+						<text class="mp-gate-title">欢迎来到沐芽植物志</text>
+						<text class="mp-gate-desc">
+							首次登录将自动使用你的微信身份创建专属园艺档案，随后绑定控制板 B 即可开启养成舱监测与桌面端联动。
+						</text>
+
+						<view class="btn btn--primary mp-gate-cta" hover-class="btn-press" @click="onGateWechatLogin">
+							<text>{{ gateBusy ? '微信授权中…' : '微信一键注册 / 登录' }}</text>
+						</view>
+
+						<!-- 真机联调服务器快捷切换（未登录也能随时切换，避免被 127.0.0.1 卡死） -->
+						<view class="gate-net-strip" @click="gateShowNetPanel = !gateShowNetPanel">
+							<text class="gate-net-cur mono">服务地址：{{ gateBaseUrl }}</text>
+							<text class="gate-net-act">{{ gateShowNetPanel ? '收起' : '真机切换 ›' }}</text>
+						</view>
+						<view v-if="gateShowNetPanel" class="gate-net-panel">
+							<view class="gate-net-presets">
+								<view
+									v-for="item in backendPresets"
+									:key="item.key"
+									class="gate-net-pill"
+									:class="{ active: gateBaseUrl === item.url }"
+									@click="selectGateBackend(item.url)"
+								>{{ item.label }}</view>
+							</view>
+							<input v-model="gateBaseUrlInput" class="gate-input mono" placeholder="自定义地址，如 http://192.168.137.1:3000" />
+							<view class="gate-net-foot">
+								<text class="gate-net-tip">真机预览请连电脑热点，并点右上角「··· → 打开调试」放行局域网请求</text>
+								<view class="gate-net-save" hover-class="btn-press" @click="applyCustomGateBackend">应用并测速</view>
+							</view>
+						</view>
+					</template>
+
+					<!-- 步骤 2：已登录，绑定控制板 B -->
+					<template v-else>
+						<text class="mp-gate-title">绑定你的养成舱（控制板 B）</text>
+						<text class="mp-gate-desc">
+							已登录「{{ mpUser.nickname }}」· 手机贴近主控板 B 的 NFC 或扫码完成接入，同舱板 A / B / C 将自动打包关联。
+						</text>
+
+						<view class="gate-nfc-btn" :class="{ 'is-scanning': gateNfcScanning }" hover-class="btn-press" @click="onGateNfcTap">
+							<ui-icon name="nfc" :size="34" color="#ffffff" />
+							<text>{{ gateNfcScanning ? '请将手机背面贴近控制板 B（点击取消）' : '碰一碰 NFC 绑定控制板 B' }}</text>
+						</view>
+
+						<view class="gate-quick-row">
+							<view class="gate-quick-btn" hover-class="btn-press" @click="onGateQrBindTap">
+								<ui-icon name="qrcode" :size="24" color="#171918" />
+								<text>扫设备码</text>
+							</view>
+							<view class="gate-quick-btn" hover-class="btn-press" @click="fillGateChamber('SS-CHAMBER-B01', 'SPROUT-B01')">
+								<text>实验舱 B</text>
+							</view>
+							<view class="gate-quick-btn" hover-class="btn-press" @click="fillGateChamber('SS-DEMO-B01', '')">
+								<text>演示舱</text>
+							</view>
+						</view>
+
+						<view class="mp-gate-form">
+							<input v-model="gateBindForm.payload" class="gate-input mono" placeholder="设备码或 NFC UID（如 SS-CHAMBER-B01）" />
+							<input v-model="gateBindForm.claimCode" class="gate-input mono" placeholder="实机认领码（实验舱填 SPROUT-B01，演示舱留空）" />
+							<input v-model="gateBindForm.plantName" class="gate-input" maxlength="8" placeholder="给你的植物起个名字（默认：沐芽）" />
+							<view class="btn btn--primary mp-gate-cta" hover-class="btn-press" @click="onGateManualBind">
+								<text>{{ gateBusy ? '正在绑定养成舱…' : '确认绑定并进入沐芽' }}</text>
+							</view>
+						</view>
+
+						<view class="mp-gate-toggle" @click="onGateSwitchAccount">
+							<text>退出当前登录</text>
+						</view>
+					</template>
+				</view>
+			</view>
+		</view>
+		<!-- #endif -->
 	</view>
+	<!-- #endif -->
 </template>
 
 <script>
@@ -239,13 +366,30 @@ import * as haptics from '@/utils/haptics.js'
 import * as advisor from '@/utils/advisor.js'
 import { fetchLiveOverview } from '@/api/live.js'
 import {
-	CITY_PRESETS,
-	saveLocation,
+	getLastLiveWeather,
+	getSavedLocation,
+	saveRegionLocation,
 	requestUserLocation,
-	fetchWeatherService,
 	fetchAiAdviceService
 } from '@/api/services.js'
+import {
+	DEFAULT_CARE_RULES,
+	getAuthToken,
+	getCachedUser,
+	getCachedChamber,
+	getLocalCareRules,
+	syncSessionFromServer,
+	loginWechatAccount,
+	logoutAccount,
+	bindChamberRemote,
+	startBoardBNfcScan,
+	showUnregisteredNfcUid,
+	scanChamberQrCode
+} from '@/api/account.js'
 
+// #ifdef H5
+import WebLanding from '@/components/web-landing/web-landing.vue'
+// #endif
 import TopBar from '@/components/top-bar/top-bar.vue'
 import FloatingDock from '@/components/floating-dock/floating-dock.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
@@ -257,6 +401,9 @@ import WaterButton from '@/components/water-button/water-button.vue'
 export default {
 	name: 'index-page',
 	components: {
+		// #ifdef H5
+		WebLanding,
+		// #endif
 		TopBar,
 		FloatingDock,
 		UiIcon,
@@ -281,10 +428,27 @@ export default {
 			reduceMotion: false,
 			tilted: false,
 			localLightPreview: false,
-			weather: { type: 'sunny', label: '晴', temp: 22, city: '重庆', isLive: false },
+			weather: getLastLiveWeather() || {
+				type: 'cloudy',
+				label: '待更新',
+				temp: '--',
+				humidity: null,
+				city: '重庆·北碚',
+				isLive: false
+			},
+			regionValue: ['重庆市', '重庆市', '北碚区'],
 			showWeatherSheet: false,
 			locating: false,
-			cityPresets: CITY_PRESETS,
+			mpUser: getCachedUser(),
+			boundChamber: getCachedChamber(),
+			gateBusy: false,
+			gateShowNetPanel: false,
+			gateNfcScanning: false,
+			gateBindForm: { payload: '', claimCode: '', plantName: '沐芽', species: '桌面绿萝' },
+			backendPresets: profile.BACKEND_PRESETS,
+			gateBaseUrl: profile.getConnectionPrefs().baseUrl,
+			gateBaseUrlInput: profile.getConnectionPrefs().baseUrl,
+			careRules: Object.assign({}, DEFAULT_CARE_RULES),
 			stage: 'grow',
 			stageLabel: '成长',
 			dataMode: 'demo',
@@ -297,6 +461,12 @@ export default {
 		}
 	},
 	computed: {
+		showMpOnboardingGate() {
+			// #ifdef MP-WEIXIN
+			return !this.mpUser || !this.boundChamber
+			// #endif
+			return false
+		},
 		greeting() {
 			const h = new Date().getHours()
 			if (h < 11) return '早安，照顾好今天的绿意'
@@ -332,6 +502,11 @@ export default {
 			)
 		},
 		guardBannerText() {
+			if (this.isRealMode) {
+				const potTilt = this.sensor.potTilt
+				if (!this.liveError && potTilt?.state === 'TIPPED') return 'C 板检测到花盆倾倒，请检查花盆'
+				if (potTilt?.reportedState === 'TIPPED') return '上次报告花盆倾倒，当前姿态待确认'
+			}
 			const dev = state.deriveDeviceState(this.sensor)
 			if (dev.coverState === 'OPEN') return '舱盖正打开，已贴心锁定水泵，放心整理植物吧'
 			if (dev.coverState === 'UNKNOWN') {
@@ -353,11 +528,13 @@ export default {
 		},
 		luxTone() {
 			if (this.effectiveLux == null) return 'muted'
-			return this.effectiveLux < state.LUX_LOW_THRESHOLD ? 'amber' : 'jade'
+			const low = Number(this.careRules.luxLowThreshold || state.LUX_LOW_THRESHOLD)
+			return this.effectiveLux < low ? 'amber' : 'jade'
 		},
 		luxStatusText() {
 			if (this.effectiveLux == null) return '待感知'
-			return this.effectiveLux < state.LUX_LOW_THRESHOLD ? '偏柔和' : '明亮'
+			const low = Number(this.careRules.luxLowThreshold || state.LUX_LOW_THRESHOLD)
+			return this.effectiveLux < low ? '偏柔和' : '明亮'
 		},
 		luxSubText() {
 			if (this.sensor.lux == null && this.sensor.feedbackLux != null) return '来自补光区参考光照'
@@ -371,13 +548,15 @@ export default {
 		},
 		soilTone() {
 			if (this.soilQuality !== 'ok') return 'amber'
-			if (this.sensor.soilMoisturePct < state.SOIL_DRY_THRESHOLD_PCT) return 'sky'
+			const dry = Number(this.careRules.soilDryThresholdPct || state.SOIL_DRY_THRESHOLD_PCT)
+			if (this.sensor.soilMoisturePct < dry) return 'sky'
 			return 'jade'
 		},
 		soilStatusText() {
 			if (this.soilQuality === 'not_installed') return '待接入'
 			if (this.soilQuality !== 'ok') return format.qualityLabel(this.soilQuality)
-			if (this.sensor.soilMoisturePct < state.SOIL_DRY_THRESHOLD_PCT) return '偏干'
+			const dry = Number(this.careRules.soilDryThresholdPct || state.SOIL_DRY_THRESHOLD_PCT)
+			if (this.sensor.soilMoisturePct < dry) return '偏干'
 			if (this.sensor.soilMoisturePct >= state.SOIL_WET_THRESHOLD_PCT) return '饱满'
 			return '舒适'
 		},
@@ -427,6 +606,7 @@ export default {
 		this.syncAll()
 	},
 	onShow() {
+		this._pageVisible = true
 		this.hideNativeTab()
 		this.dockPulse += 1
 		this.syncAll()
@@ -445,9 +625,15 @@ export default {
 			})
 		}
 	},
-	onHide() { this.stopAutoRefresh() },
-	onUnload() {
+	onHide() {
+		this._pageVisible = false
 		this.stopAutoRefresh()
+		this.stopGateNfc()
+	},
+	onUnload() {
+		this._pageVisible = false
+		this.stopAutoRefresh()
+		this.stopGateNfc()
 		if (this._timers) {
 			this._timers.forEach(clearTimeout)
 			this._timers = []
@@ -469,8 +655,27 @@ export default {
 		},
 		syncAll() {
 			this.plant = profile.getProfile()
-			const prefs = profile.getConnectionPrefs()
-			this.dataMode = prefs.dataMode || 'demo'
+			this.mpUser = getCachedUser()
+			this.boundChamber = getCachedChamber()
+			this.careRules = getLocalCareRules().values
+			const curPrefs = profile.getConnectionPrefs()
+			this.gateBaseUrl = curPrefs.baseUrl
+			this.gateBaseUrlInput = curPrefs.baseUrl
+			if (getAuthToken()) {
+				syncSessionFromServer().then((res) => {
+					if (!res) return
+					this.mpUser = getCachedUser()
+					this.boundChamber = getCachedChamber()
+					this.plant = profile.getProfile()
+					this.careRules = getLocalCareRules().values
+					this.syncBoundDataMode()
+				}).catch(() => {})
+			}
+			const savedLoc = getSavedLocation()
+			if (savedLoc && Array.isArray(savedLoc.region) && savedLoc.region.length === 3) {
+				this.regionValue = savedLoc.region
+			}
+			this.dataMode = curPrefs.dataMode || 'demo'
 			const override = uni.getStorageSync('sproutsync_debug_override') || {}
 			this.sensorOverride = override
 			this.manualState = override.manualState || ''
@@ -483,10 +688,18 @@ export default {
 				this.refreshLiveData(false)
 			}
 		},
+		syncBoundDataMode(refresh = false) {
+			const previousMode = this.dataMode
+			this.dataMode = profile.getConnectionPrefs().dataMode || 'demo'
+			if (!refresh && this.dataMode === previousMode) return
+			this.applySnapshot()
+			if (this.isRealMode) this.refreshLiveData(false)
+			this.startAutoRefreshIfNeeded()
+		},
 		startAutoRefreshIfNeeded() {
 			this.stopAutoRefresh()
 			const prefs = profile.getConnectionPrefs()
-			if (this.isRealMode && prefs.autoRefresh !== false) {
+			if (this._pageVisible && this.isRealMode && prefs.autoRefresh !== false) {
 				this._pollTimer = setInterval(() => {
 					this.refreshLiveData(false)
 				}, 4000)
@@ -537,9 +750,14 @@ export default {
 			this.stageLabel = state.STAGE_LABELS[stage] || ''
 		},
 		loadWeather(locOverride) {
+			if (this.locating) return
 			weather.fetchWeather(locOverride).then((w) => {
-				this.weather = w
+				if (!this.locating) this.weather = w
 			}).catch(() => {})
+		},
+		goBindChamber() {
+			haptics.tapLight()
+			uni.switchTab({ url: '/pages/settings/settings' })
 		},
 		openWeatherSheet() {
 			haptics.tapLight()
@@ -548,31 +766,60 @@ export default {
 		closeWeatherSheet() {
 			this.showWeatherSheet = false
 		},
-		async onLocateWeather() {
-			if (this.locating) return
+		showWeatherRefreshResult(w) {
+			this.weather = w
+			let title = `已更新 ${w.city} · ${w.label} ${w.temp}°C`
+			if (w.keptLastLive) {
+				title = '天气更新失败，已保留上次实况'
+			} else if (w.failed) {
+				title = '暂未获取到实时天气，请稍后重试'
+			}
+			uni.showToast({ title, icon: 'none', duration: 1800 })
+			this.showWeatherSheet = false
+		},
+		async onRegionChange(e) {
+			const val = e && e.detail && e.detail.value
+			if (!Array.isArray(val) || !val.length || this.locating) return
+			haptics.tapLight()
+			this.regionValue = val
 			this.locating = true
+			const startedAt = Date.now()
 			try {
-				const loc = await requestUserLocation()
-				const w = await fetchWeatherService(loc)
-				this.weather = w
-				uni.showToast({
-					title: w.isLive ? `已更新 ${w.city} 实况天气` : '定位成功（待后端接入和风实况）',
-					icon: 'none'
-				})
-				this.showWeatherSheet = false
-			} catch (e) {
-				uni.showToast({ title: (e && e.message) || '定位失败，请手动选城市', icon: 'none', duration: 2000 })
+				const loc = saveRegionLocation(val)
+				const w = await weather.fetchWeather(loc)
+				const rest = 350 - (Date.now() - startedAt)
+				if (rest > 0) await new Promise((r) => setTimeout(r, rest))
+				this.showWeatherRefreshResult(w)
 			} finally {
 				this.locating = false
 			}
 		},
-		async onSelectCity(c) {
+		async onLocateWeather() {
+			if (this.locating) return
 			haptics.tapLight()
-			const loc = saveLocation({ mode: 'city', city: c.name, lat: c.lat, lon: c.lon })
-			const w = await fetchWeatherService(loc)
-			this.weather = w
-			this.showWeatherSheet = false
-			uni.showToast({ title: `已切换至 ${c.name}`, icon: 'none' })
+			this.locating = true
+			const startedAt = Date.now()
+			const ensureMinSpin = async () => {
+				const rest = 350 - (Date.now() - startedAt)
+				if (rest > 0) await new Promise((r) => setTimeout(r, rest))
+			}
+			try {
+				let loc
+				try {
+					loc = await requestUserLocation()
+				} catch (err) {
+					const msg = String((err && err.message) || '')
+					if (!/频繁|frequent|too\s*often|limit/i.test(msg)) throw err
+				}
+				const w = await weather.fetchWeather(loc)
+				await ensureMinSpin()
+				this.showWeatherRefreshResult(w)
+			} catch (e) {
+				await ensureMinSpin()
+				uni.showToast({ title: (e && e.message) || '未获得位置权限，请稍后重试', icon: 'none', duration: 2000 })
+			} finally {
+				this.locating = false
+			}
 		},
 		playTilt() {
 			this.tilted = false
@@ -594,8 +841,8 @@ export default {
 		},
 		applySnapshot() {
 			let sensor
-			if (this.isRealMode && this.liveOverview && this.liveOverview.sensor) {
-				sensor = Object.assign({}, this.liveOverview.sensor)
+			if (this.isRealMode) {
+				sensor = Object.assign({}, this.liveOverview?.sensor)
 			} else {
 				const override = this.sensorOverride || {}
 				const sensorOnly = {}
@@ -710,6 +957,161 @@ export default {
 		goAdvisor() {
 			haptics.tapLight()
 			uni.navigateTo({ url: '/pages/advisor/advisor' })
+		},
+		/* ==================== 小程序新用户入舱引导门禁 ==================== */
+		stopGateNfc() {
+			if (this._gateNfcHandle && typeof this._gateNfcHandle.stop === 'function') {
+				this._gateNfcHandle.stop()
+				this._gateNfcHandle = null
+			}
+			this.gateNfcScanning = false
+		},
+		async onGateWechatLogin() {
+			if (this.gateBusy) return
+			haptics.tapMedium()
+			this.gateBusy = true
+			try {
+				await loginWechatAccount()
+				this.mpUser = getCachedUser()
+				this.boundChamber = getCachedChamber()
+				this.plant = profile.getProfile()
+				this.syncBoundDataMode()
+				uni.showToast({ title: '微信授权成功', icon: 'success' })
+			} catch (e) {
+				const rawErr = String((e && (e.rawErrMsg || e.message)) || '')
+				if (/url not in domain list|打开调试|热点/i.test(rawErr)) {
+					this.gateShowNetPanel = true
+					uni.showModal({
+						title: '需要开启调试并核对后端地址',
+						content: '真机微信未开通 HTTPS 域名时，请按两步操作：\n1. 点页面右上角「··· → 打开调试」重启小程序；\n2. 手机连电脑热点后，在下方选「热点真机 (192.168.137.1:3000)」。',
+						showCancel: false
+					})
+				} else if (e && e.code === 'WECHAT_NOT_CONFIGURED') {
+					uni.showToast({ title: '后端暂未配置微信 AppSecret，请检查服务端配置', icon: 'none', duration: 2400 })
+				} else {
+					uni.showToast({ title: (e && e.message) || '微信授权暂不可用', icon: 'none', duration: 2400 })
+				}
+			} finally {
+				this.gateBusy = false
+			}
+		},
+		selectGateBackend(url) {
+			haptics.tapLight()
+			this.gateBaseUrlInput = url
+			this.applyCustomGateBackend()
+		},
+		applyCustomGateBackend() {
+			const clean = String(this.gateBaseUrlInput || '').trim().replace(/\/+$/, '')
+			if (!clean) {
+				uni.showToast({ title: '请输入有效的服务地址', icon: 'none' })
+				return
+			}
+			const saved = profile.saveConnectionPrefs({ baseUrl: clean })
+			this.gateBaseUrl = saved.baseUrl
+			this.gateBaseUrlInput = saved.baseUrl
+			uni.request({
+				url: saved.baseUrl + '/health',
+				method: 'GET',
+				timeout: 3500,
+				success: (res) => {
+					if (res.statusCode >= 200 && res.statusCode < 300 && res.data && res.data.ok) {
+						uni.showToast({ title: '服务连通正常，可以微信登录', icon: 'success' })
+					} else {
+						uni.showToast({ title: `已切换地址，返回状态 ${res.statusCode}`, icon: 'none' })
+					}
+				},
+				fail: (err) => {
+					const msg = (err && err.errMsg) || ''
+					if (/url not in domain list/i.test(msg)) {
+						uni.showToast({ title: '请点右上角「··· → 打开调试」放行请求', icon: 'none', duration: 2600 })
+					} else {
+						uni.showToast({ title: '已切换地址，请确认后端已监听 0.0.0.0:3000', icon: 'none', duration: 2400 })
+					}
+				}
+			})
+		},
+		fillGateChamber(code, claim) {
+			haptics.tapLight()
+			this.gateBindForm.payload = code
+			this.gateBindForm.claimCode = claim
+		},
+		async onGateNfcTap() {
+			if (this.gateNfcScanning) {
+				this.stopGateNfc()
+				return
+			}
+			if (this.gateBusy) return
+			haptics.tapLight()
+			this.gateNfcScanning = true
+			const handle = startBoardBNfcScan({
+				onReady: () => {
+					uni.showToast({ title: '请将手机背面靠近控制板 B 的 NFC', icon: 'none', duration: 2000 })
+				}
+			})
+			this._gateNfcHandle = handle
+			try {
+				const tag = await handle.promise
+				this._gateNfcHandle = null
+				this.gateNfcScanning = false
+				this.gateBindForm.payload = tag.payload
+				if (tag.sourceType === 'uid' && !String(this.gateBindForm.claimCode || '').trim()) {
+					this.gateBindForm.claimCode = 'SPROUT-B01'
+				}
+				await this.executeGateBind('nfc', tag.payload, tag.uid)
+			} catch (e) {
+				this._gateNfcHandle = null
+				this.gateNfcScanning = false
+				uni.showToast({ title: (e && e.message) || '未感应到控制板 B NFC', icon: 'none', duration: 2400 })
+			}
+		},
+		async onGateQrBindTap() {
+			haptics.tapLight()
+			try {
+				const text = await scanChamberQrCode()
+				this.gateBindForm.payload = text
+				await this.executeGateBind('qr', text)
+			} catch (e) {
+				uni.showToast({ title: (e && e.message) || '扫码取消或失败', icon: 'none', duration: 2000 })
+			}
+		},
+		async onGateManualBind() {
+			const payload = String(this.gateBindForm.payload || '').trim()
+			if (!payload) {
+				uni.showToast({ title: '请输入设备码或点击上方快捷填入', icon: 'none' })
+				return
+			}
+			await this.executeGateBind('code', payload)
+		},
+		async executeGateBind(method, payload, nfcUid) {
+			if (this.gateBusy) return
+			this.gateBusy = true
+			try {
+				await bindChamberRemote({
+					method,
+					payload,
+					claimCode: String(this.gateBindForm.claimCode || '').trim() || undefined,
+					plantName: String(this.gateBindForm.plantName || '').trim() || '沐芽',
+					species: String(this.gateBindForm.species || '').trim() || '桌面绿萝'
+				})
+				this.boundChamber = getCachedChamber()
+				this.plant = profile.getProfile()
+				this.syncBoundDataMode(true)
+				uni.showToast({ title: '已接入养成舱，欢迎使用', icon: 'success' })
+			} catch (e) {
+				if (nfcUid && e && e.code === 'CHAMBER_NOT_FOUND') {
+					showUnregisteredNfcUid(nfcUid)
+					return
+				}
+				uni.showToast({ title: (e && e.message) || '绑定失败，请核对设备码与认领码', icon: 'none', duration: 2400 })
+			} finally {
+				this.gateBusy = false
+			}
+		},
+		async onGateSwitchAccount() {
+			this.stopGateNfc()
+			await logoutAccount()
+			this.mpUser = null
+			this.boundChamber = null
 		}
 	}
 }
@@ -765,6 +1167,30 @@ export default {
 	margin-bottom: 12rpx;
 	background: var(--clay-soft);
 	border-color: rgba(200, 90, 50, 0.24);
+}
+.bind-hint {
+	display: flex;
+	align-items: center;
+	gap: 12rpx;
+	padding: 14rpx 20rpx;
+	margin-bottom: 12rpx;
+	background: rgba(255, 255, 255, 0.86);
+}
+.bind-hint-ico {
+	width: 42rpx;
+	height: 42rpx;
+	border-radius: 12rpx;
+	background: var(--pine-soft);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.bind-hint-text {
+	flex: 1;
+	font-size: 22rpx;
+	color: var(--ink-2);
+	font-weight: 500;
 }
 .guard-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .guard-text { font-size: 23rpx; color: var(--clay-deep); font-weight: 500; line-height: 1.45; }
@@ -977,30 +1403,270 @@ export default {
 .sheet-actions { display: flex; gap: 18rpx; margin-top: 32rpx; }
 .sheet-actions .btn { flex: 1; padding: 24rpx; }
 
-/* 天气定位抽屉 */
+/* 天气定位抽屉（克制极简） */
 .weather-sheet-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: 16rpx;
 	text-align: left;
+	margin-bottom: 28rpx;
+}
+.weather-head-left { flex: 1; min-width: 0; }
+.weather-city { font-size: 34rpx; font-weight: 700; color: var(--ink); }
+.weather-source { font-size: 22rpx; color: var(--muted); margin-top: 8rpx; line-height: 1.45; }
+.weather-big-temp { font-size: 48rpx; font-weight: 700; color: var(--ink); flex-shrink: 0; }
+.weather-head-spin {
+	width: 40rpx;
+	height: 40rpx;
+	border-radius: 50%;
+	border: 4rpx solid rgba(23, 25, 24, 0.14);
+	border-top-color: var(--ink);
+	box-sizing: border-box;
+	flex-shrink: 0;
+	animation: spin-loop 750ms linear infinite;
+}
+.loc-btn { margin-bottom: 4rpx; padding: 24rpx; font-size: 26rpx; }
+.loc-btn--busy { opacity: 0.82; }
+.region-fallback-link {
+	margin-top: 18rpx;
+	padding: 8rpx 16rpx;
+	font-size: 23rpx;
+	font-weight: 600;
+	color: var(--muted);
+	text-align: center;
+}
+.btn-spinner {
+	width: 28rpx;
+	height: 28rpx;
+	border-radius: 50%;
+	border: 3.5rpx solid rgba(255, 255, 255, 0.34);
+	border-top-color: #ffffff;
+	box-sizing: border-box;
+	animation: spin-loop 750ms linear infinite;
+}
+@keyframes spin-loop {
+	0% { transform: rotate(0deg); }
+	100% { transform: rotate(360deg); }
+}
+
+/* #ifdef MP-WEIXIN */
+/* 小程序新用户微信登录 + 控制板 B 绑定入舱门禁 */
+.mp-gate-mask {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 200;
+	background: linear-gradient(180deg, #f8f7f3 0%, #f1efe8 100%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 36rpx 30rpx;
+	box-sizing: border-box;
+}
+.mp-gate-scroll {
+	width: 100%;
+	max-height: 92vh;
+	overflow-y: auto;
+}
+.mp-gate-card {
+	width: 100%;
+	padding: 44rpx 34rpx 36rpx;
+	border-radius: 40rpx;
+	text-align: center;
+	box-sizing: border-box;
+}
+.mp-gate-brand {
+	width: 104rpx;
+	height: 104rpx;
+	border-radius: 30rpx;
+	background: #f4f2ec;
+	border: 1rpx solid var(--line);
+	margin: 0 auto 22rpx;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.mp-gate-steps {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12rpx;
 	margin-bottom: 24rpx;
 }
-.weather-city { font-size: 34rpx; font-weight: 700; color: var(--ink); }
-.weather-source { font-size: 21rpx; color: var(--muted); margin-top: 6rpx; }
-.weather-big-temp { font-size: 48rpx; font-weight: 700; color: var(--ink); }
-.loc-btn { margin-bottom: 24rpx; padding: 22rpx; font-size: 26rpx; }
-.city-label { font-size: 22rpx; color: var(--muted); text-align: left; margin-bottom: 12rpx; }
-.city-chips { display: flex; flex-wrap: wrap; gap: 12rpx; }
-.city-chip {
-	padding: 12rpx 24rpx;
-	border-radius: 999rpx;
-	background: #f2f1ec;
-	font-size: 24rpx;
+.mp-step-pill {
+	font-size: 20rpx;
 	font-weight: 600;
-	color: var(--ink-2);
+	padding: 6rpx 18rpx;
+	border-radius: 999rpx;
+	background: #f0efe9;
+	color: var(--muted);
 }
-.city-chip.active {
+.mp-step-pill.active {
 	background: var(--ink);
 	color: #ffffff;
 }
+.mp-step-pill.done {
+	background: var(--pine-soft);
+	color: var(--pine-deep);
+}
+.mp-step-sep {
+	width: 28rpx;
+	height: 2rpx;
+	background: var(--line-strong);
+}
+.mp-gate-title {
+	display: block;
+	font-size: 36rpx;
+	font-weight: 700;
+	color: var(--ink);
+}
+.mp-gate-desc {
+	display: block;
+	font-size: 23rpx;
+	color: var(--muted);
+	margin-top: 12rpx;
+	line-height: 1.55;
+}
+.mp-gate-cta {
+	margin-top: 28rpx;
+	padding: 24rpx;
+}
+.mp-gate-toggle {
+	margin-top: 20rpx;
+	font-size: 23rpx;
+	font-weight: 600;
+	color: var(--ink-2);
+}
+.gate-net-strip {
+	margin-top: 18rpx;
+	padding: 12rpx 18rpx;
+	border-radius: 16rpx;
+	background: #f4f2ec;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10rpx;
+}
+.gate-net-cur {
+	font-size: 20rpx;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.gate-net-act {
+	font-size: 20rpx;
+	font-weight: 600;
+	color: var(--pine-deep);
+	flex-shrink: 0;
+}
+.gate-net-panel {
+	margin-top: 12rpx;
+	padding: 16rpx;
+	border-radius: 20rpx;
+	background: #f8f7f3;
+	border: 1rpx solid var(--line);
+	text-align: left;
+	display: flex;
+	flex-direction: column;
+	gap: 12rpx;
+}
+.gate-net-presets {
+	display: flex;
+	gap: 8rpx;
+}
+.gate-net-pill {
+	flex: 1;
+	text-align: center;
+	padding: 10rpx 6rpx;
+	border-radius: 14rpx;
+	background: #ffffff;
+	border: 1rpx solid var(--line);
+	font-size: 21rpx;
+	font-weight: 600;
+	color: var(--ink-2);
+}
+.gate-net-pill.active {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: #ffffff;
+}
+.gate-net-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10rpx;
+}
+.gate-net-tip {
+	flex: 1;
+	font-size: 19rpx;
+	color: var(--muted);
+	line-height: 1.4;
+}
+.gate-net-save {
+	padding: 10rpx 18rpx;
+	border-radius: 999rpx;
+	background: var(--pine);
+	color: #ffffff;
+	font-size: 21rpx;
+	font-weight: 600;
+	flex-shrink: 0;
+}
+.mp-gate-form {
+	margin-top: 20rpx;
+	text-align: left;
+	display: flex;
+	flex-direction: column;
+	gap: 14rpx;
+}
+.gate-input {
+	width: 100%;
+	height: 76rpx;
+	padding: 0 22rpx;
+	box-sizing: border-box;
+	border-radius: 20rpx;
+	background: #f4f2ec;
+	border: 1rpx solid var(--line);
+	font-size: 25rpx;
+	color: var(--ink);
+}
+.gate-nfc-btn {
+	margin-top: 24rpx;
+	padding: 24rpx 24rpx;
+	border-radius: 24rpx;
+	background: linear-gradient(135deg, #256f4a 0%, #174930 100%);
+	color: #ffffff;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12rpx;
+	font-size: 26rpx;
+	font-weight: 700;
+	box-shadow: 0 12rpx 26rpx rgba(25, 92, 58, 0.24);
+}
+.gate-nfc-btn.is-scanning {
+	background: linear-gradient(135deg, #0a66d6 0%, #084da3 100%);
+}
+.gate-quick-row {
+	margin-top: 14rpx;
+	display: flex;
+	gap: 10rpx;
+}
+.gate-quick-btn {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6rpx;
+	padding: 14rpx 8rpx;
+	border-radius: 18rpx;
+	background: #f4f2ec;
+	font-size: 22rpx;
+	font-weight: 600;
+	color: var(--ink);
+}
+/* #endif */
 </style>

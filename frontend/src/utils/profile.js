@@ -14,8 +14,9 @@ export const DEFAULT_PROFILE = {
 }
 
 export const BACKEND_PRESETS = [
-	{ key: 'local', label: '本机联调', url: 'http://127.0.0.1:3000' },
-	{ key: 'cloud', label: '云端服务器', url: 'http://121.196.100.183' }
+	{ key: 'hotspot', label: '热点真机', url: 'http://192.168.137.1:3000' },
+	{ key: 'cloud', label: '云服务器', url: 'http://121.196.100.183' },
+	{ key: 'local', label: '本机模拟器', url: 'http://127.0.0.1:3000' }
 ]
 
 export function getProfile() {
@@ -58,6 +59,7 @@ export function getConnectionPrefs() {
 	const saved = uni.getStorageSync(CONNECTION_KEY)
 	const defaults = {
 		dataMode: 'demo', // 'real' | 'demo'
+		dataModeManual: false,
 		baseUrl: 'http://127.0.0.1:3000',
 		autoRefresh: true
 	}

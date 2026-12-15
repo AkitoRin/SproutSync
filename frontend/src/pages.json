@@ -41,7 +41,35 @@
         "navigationBarTextStyle": "black",
         "enablePullDownRefresh": false
       }
+    },
+    {
+      "path": "pages/qr-confirm/qr-confirm",
+      "style": {
+        "navigationBarTitleText": "扫码登录网页端",
+        "navigationBarBackgroundColor": "#F8F7F3",
+        "navigationBarTextStyle": "black",
+        "enablePullDownRefresh": false
+      }
     }
+    // #ifdef H5
+    ,
+    {
+      "path": "pages/login/login",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "登录 · SproutSync",
+        "enablePullDownRefresh": false
+      }
+    },
+    {
+      "path": "pages/console/console",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "控制台 · SproutSync",
+        "enablePullDownRefresh": false
+      }
+    }
+    // #endif
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",

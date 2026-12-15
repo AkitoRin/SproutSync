@@ -150,6 +150,7 @@ export async function fetchLiveOverview({ source = 'REAL', limit = 16, baseUrl }
 		pumpMode,
 		lightOn,
 		coverState,
+		potTilt: deviceMap.C?.potTilt || null,
 		pitchDeg: latestC && latestC.pitchDeg != null ? latestC.pitchDeg : null,
 		rollDeg: latestC && latestC.rollDeg != null ? latestC.rollDeg : null,
 		quality: {

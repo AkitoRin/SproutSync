@@ -3,7 +3,7 @@
 		class="ui-icon"
 		:src="dataUri"
 		mode="aspectFit"
-		:style="{ width: size + 'rpx', height: size + 'rpx' }"
+		:style="{ width: size + unit, height: size + unit }"
 	/>
 </template>
 
@@ -59,8 +59,28 @@ const STROKE_PATHS = {
 		'<path d="M5 12.5 9.8 17 19 7.5"/>',
 	wifi:
 		'<path d="M4.5 9.5a11 11 0 0 1 15 0"/><path d="M7.8 13a6.5 6.5 0 0 1 8.4 0"/><circle cx="12" cy="17" r="1.2"/>',
+	pin:
+		'<path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.4 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.3"/>',
+	nfc:
+		'<path d="M6 8.5a7 7 0 0 1 0 7"/><path d="M9.5 6.2a10.5 10.5 0 0 1 0 11.6"/><path d="M13 4.2a14 14 0 0 1 0 15.6"/><circle cx="4.2" cy="12" r="1.2"/>',
+	qrcode:
+		'<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="8.2" y="8.2" width="3" height="3" rx="0.5"/><rect x="12.8" y="8.2" width="3" height="3" rx="0.5"/><rect x="8.2" y="12.8" width="3" height="3" rx="0.5"/><path d="M13 14.3h2.8M14.4 12.8v3"/>',
+	rotate:
+		'<path d="M4 11a8 8 0 1 1 2.2 5.5"/><path d="M4 5v6h6"/>',
 	alert:
-		'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5"/><circle cx="12" cy="16" r="0.8"/>'
+		'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5"/><circle cx="12" cy="16" r="0.8"/>',
+	grid:
+		'<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
+	activity:
+		'<path d="M3 12h4l2.4-6 4.2 12 2.4-6H21"/>',
+	bell:
+		'<path d="M6.2 16.5h11.6c-1.2-1.2-1.8-2.6-1.8-5a4 4 0 0 0-8 0c0 2.4-.6 3.8-1.8 5Z"/><path d="M9.8 19.2a2.4 2.4 0 0 0 4.4 0"/>',
+	logout:
+		'<path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M10 16.5 14.5 12 10 7.5"/><path d="M14.5 12H4"/>',
+	monitor:
+		'<rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
+	layers:
+		'<path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5Z"/><path d="M3.5 12.2 12 16.7l8.5-4.5"/><path d="M3.5 16.4 12 20.9l8.5-4.5"/>'
 }
 
 function buildCustomSvg(name, color) {
@@ -112,6 +132,7 @@ export default {
 	props: {
 		name: { type: String, default: 'sprout' },
 		size: { type: [Number, String], default: 36 },
+		unit: { type: String, default: 'rpx' },
 		color: { type: String, default: '#1f9d62' },
 		strokeWidth: { type: [Number, String], default: 1.9 }
 	},

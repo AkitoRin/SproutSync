@@ -1,17 +1,14 @@
 /**
- * 天气接口层：优先通过后端和风天气代理获取实况，不可用时优雅降级本地示例
+ * 天气接口层：通过后端代理获取实况，失败时读取上次实况或显示待更新。
  */
-import { fetchWeatherService } from '@/api/services.js'
-
-const MOCK_WEATHER = { type: 'sunny', label: '晴', temp: 22, humidity: 54, city: '重庆', isLive: false }
+import { fetchWeatherService, getWeatherFallback } from '@/api/services.js'
 
 export function fetchWeather(locOverride) {
-	return fetchWeatherService(locOverride).catch(() => Object.assign({}, MOCK_WEATHER))
+	return fetchWeatherService(locOverride).catch(() => getWeatherFallback(locOverride))
 }
 
 export function setMockWeather(type) {
 	const labels = { sunny: '晴', cloudy: '多云', rainy: '小雨', night: '晴夜' }
-	MOCK_WEATHER.type = type
-	MOCK_WEATHER.label = labels[type] || '晴'
-	return Object.assign({}, MOCK_WEATHER)
+	uni.setStorageSync('sproutsync_weather', type)
+	return { type, label: labels[type] || '晴', temp: '--', humidity: null, city: '重庆', isLive: false }
 }

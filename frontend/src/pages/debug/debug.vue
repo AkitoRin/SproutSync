@@ -271,7 +271,7 @@ export default {
 		setDataMode(mode) {
 			haptics.tapLight()
 			this.dataMode = mode
-			profile.saveConnectionPrefs({ dataMode: mode })
+			profile.saveConnectionPrefs({ dataMode: mode, dataModeManual: true })
 			uni.showToast({
 				title: mode === 'real' ? '已切至实时连线模式' : '已切至演示预览模式',
 				icon: 'none'
@@ -379,7 +379,6 @@ export default {
 			const order = ['sunny', 'cloudy', 'rainy', 'night']
 			const cur = uni.getStorageSync('sproutsync_weather') || 'sunny'
 			const next = order[(order.indexOf(cur) + 1) % order.length]
-			uni.setStorageSync('sproutsync_weather', next)
 			const w = weather.setMockWeather(next)
 			uni.showToast({ title: '天气：' + w.label, icon: 'none' })
 		},
@@ -395,7 +394,6 @@ export default {
 			uni.removeStorageSync('sproutsync_stage')
 			uni.removeStorageSync('sproutsync_weather')
 			uni.removeStorageSync('sproutsync_tilt')
-			weather.setMockWeather('sunny')
 			this.renderOverride({})
 			uni.showToast({ title: '已重置演示数据', icon: 'none' })
 		},

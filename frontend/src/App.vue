@@ -82,8 +82,12 @@ page {
 	-webkit-font-smoothing: antialiased;
 }
 
-/* H5 端隐藏原生 tabBar 与桌面滚动条 */
+/* H5 端隐藏原生 tabBar、桌面滚动条，并保持旗舰纯白初始底色 */
 /* #ifdef H5 */
+page,
+body {
+	background-color: #ffffff;
+}
 .uni-tabbar-bottom,
 uni-tabbar {
 	display: none !important;
