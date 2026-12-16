@@ -13,6 +13,7 @@ const NOW = Date.parse('2026-12-13T12:00:00.000Z');
 const PASSWORD = 'sample-password';
 const REAL_CODE = 'SS-CHAMBER-B01';
 const SIM_CODE = 'SS-DEMO-B01';
+const PNG_AVATAR = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aOoAAAAASUVORK5CYII=', 'base64');
 const DEFAULT_VALUES = {luxLowThreshold: 2000, soilDryThresholdPct: 30, waterMaxSec: 3, waterCooldownSec: 60};
 const ADJUSTED_VALUES = {luxLowThreshold: 2500, soilDryThresholdPct: 40, waterMaxSec: 1, waterCooldownSec: 180};
 const noFetch = async () => assert.fail('unexpected upstream fetch');
@@ -25,8 +26,9 @@ async function setup(t, {env = {}, fetchImpl = noFetch, timeoutSignal} = {}) {
   return {app, storage, advance: ms => { time += ms; }};
 }
 
-function inject(app, method, path, {token, payload} = {}) {
-  return app.inject({method, url: `/api/v1${path}`, payload, headers: token ? {authorization: `Bearer ${token}`} : {}});
+function inject(app, method, path, {token, payload, headers = {}} = {}) {
+  return app.inject({method, url: `/api/v1${path}`, payload,
+    headers: {...headers, ...(token ? {authorization: `Bearer ${token}`} : {})}});
 }
 
 async function request(app, method, path, {status = 200, ...options} = {}) {
@@ -39,6 +41,8 @@ const register = (app, login, nickname) => request(app, 'POST', '/auth/register'
   status: 201, payload: {login, password: PASSWORD, nickname}
 });
 
+const updateProfile = (app, token, payload, status = 200) => request(app, 'PUT', '/auth/profile', {token, payload, status});
+const imageDataUrl = (format, bytes) => `data:image/${format};base64,${bytes.toString('base64')}`;
 const bind = (app, token, payload, status = 200) => request(app, 'POST', '/chambers/bind', {token, payload, status});
 const unbind = (app, token, bindingRevision, status = 200) => request(app, 'POST', '/chambers/unbind', {
   token, status, payload: {bindingRevision}
@@ -50,7 +54,7 @@ test('register normalizes login, stores only password and token verifiers, and s
   assert.match(account.token, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(account.expiresAt, '2026-12-14T12:00:00.000Z');
   assert.deepEqual(account.user, {
-    id: account.user.id, login: 'greenthumb', nickname: '园艺师', isDemo: false, wechatBound: false
+    id: account.user.id, login: 'greenthumb', nickname: '园艺师', isDemo: false, wechatBound: false, avatarUrl: null
   });
   const row = storage.database.prepare('SELECT * FROM users WHERE id = ?').get(account.user.id);
   const record = JSON.parse(row.password_record);
@@ -96,7 +100,7 @@ test('protected routes require Bearer, sessions expire at the boundary, and cred
   assert.equal(rejected.statusCode, 401);
   assert.equal(rejected.headers['www-authenticate'], 'Bearer');
   for (const [method, path] of [
-    ['POST', '/auth/logout'], ['POST', '/chambers/bind'], ['GET', '/chambers/current'], ['POST', '/chambers/unbind'],
+    ['POST', '/auth/logout'], ['PUT', '/auth/profile'], ['POST', '/chambers/bind'], ['GET', '/chambers/current'], ['POST', '/chambers/unbind'],
     ['PUT', '/plants/current'], ['GET', '/care-profile'], ['PUT', '/care-profile'], ['POST', '/care-profile/reset']
   ]) await request(app, method, path, {status: 401});
 
@@ -111,6 +115,90 @@ test('protected routes require Bearer, sessions expire at the boundary, and cred
   await request(app, 'GET', '/auth/me', {token, status: 401});
   await request(app, 'POST', '/auth/logout', {token, status: 401});
   await request(app, 'GET', '/auth/me', {token: 'x'.repeat(43), status: 401});
+});
+
+test('profile requires a JSON object with supported fields and validates the trimmed nickname', async t => {
+  const {app} = await setup(t);
+  const {token, user} = await register(app, 'profile-nickname');
+  const nickname = '🌱'.repeat(40);
+  const renamed = await updateProfile(app, token, {nickname: `  ${nickname} \n`});
+  assert.deepEqual(renamed.user, {...user, nickname});
+  const headers = {'content-type': 'application/json'};
+  for (const payload of [
+    undefined, 'null', '[]', '"nickname"', '42', '{', {},
+    {nickname: null}, {nickname: false}, {avatarDataUrl: []}, {avatarDataUrl: 7}, {id: user.id, nickname: 'other'}
+  ]) {
+    const response = await inject(app, 'PUT', '/auth/profile', {token, payload, headers});
+    assert.equal(response.statusCode, 400, response.body);
+    assert.equal(response.json().code, 'INVALID_REQUEST');
+  }
+  for (const nickname of ['', ' \t ', '🌱'.repeat(41)]) {
+    assert.equal((await updateProfile(app, token, {nickname}, 400)).code, 'INVALID_NICKNAME');
+  }
+  assert.deepEqual((await request(app, 'GET', '/auth/me', {token})).user, renamed.user);
+});
+
+test('avatar uploads are versioned, served as public image bytes, and can be cleared', async t => {
+  const {app, storage} = await setup(t);
+  const {token, user} = await register(app, 'avatar-owner');
+  const avatarPath = `/auth/avatar/${user.id}`;
+  await request(app, 'GET', avatarPath, {status: 404});
+  await request(app, 'GET', '/auth/avatar/missing-user', {status: 404});
+  const jpeg = Buffer.from('ffd8ffe0', 'hex');
+  const webp = Buffer.from('524946460400000057454250', 'hex');
+  let avatarUrl;
+  for (const [format, bytes, mime] of [
+    ['png', PNG_AVATAR, 'image/png'], ['jpeg', jpeg, 'image/jpeg'], ['jpg', jpeg, 'image/jpeg'], ['webp', webp, 'image/webp']
+  ]) {
+    const updated = await updateProfile(app, token, {avatarDataUrl: imageDataUrl(format, bytes)});
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    avatarUrl = `/api/v1${avatarPath}?v=${hash}`;
+    assert.deepEqual(updated.user, {...user, avatarUrl});
+    const stored = storage.database.prepare('SELECT avatar_mime, avatar_bytes, avatar_hash FROM users WHERE id = ?').get(user.id);
+    assert.deepEqual({...stored, avatar_bytes: Buffer.from(stored.avatar_bytes)},
+      {avatar_mime: mime, avatar_bytes: bytes, avatar_hash: hash});
+
+    const response = await app.inject({method: 'GET', url: avatarUrl});
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['content-type'], mime);
+    assert.equal(response.headers['x-content-type-options'], 'nosniff');
+    assert.equal(response.headers['cache-control'], 'public, max-age=3600');
+    assert.deepEqual(response.rawPayload, bytes);
+  }
+  const renamed = await updateProfile(app, token, {nickname: '新昵称'});
+  assert.deepEqual(renamed.user, {...user, nickname: '新昵称', avatarUrl});
+  assert.deepEqual((await request(app, 'GET', '/auth/me', {token})).user, renamed.user);
+  const login = await request(app, 'POST', '/auth/login', {payload: {login: user.login, password: PASSWORD}});
+  assert.deepEqual(login.user, renamed.user);
+  const cleared = await updateProfile(app, token, {avatarDataUrl: null});
+  assert.deepEqual(cleared.user, {...renamed.user, avatarUrl: null});
+  const stored = storage.database.prepare('SELECT avatar_mime, avatar_bytes, avatar_hash FROM users WHERE id = ?').get(user.id);
+  assert.deepEqual({...stored}, {avatar_mime: null, avatar_bytes: null, avatar_hash: null});
+  assert.equal((await app.inject({method: 'GET', url: avatarUrl})).statusCode, 404);
+});
+
+test('avatar validation rejects invalid Base64, media signatures and excess decoded bytes without updating the profile', async t => {
+  const {app} = await setup(t);
+  const {token} = await register(app, 'avatar-validation');
+  const sizeLimit = 262_144;
+  const atLimit = Buffer.alloc(sizeLimit);
+  PNG_AVATAR.copy(atLimit);
+  const accepted = await updateProfile(app, token, {avatarDataUrl: imageDataUrl('png', atLimit), nickname: '小芽'});
+  const encoded = PNG_AVATAR.toString('base64');
+  for (const avatarDataUrl of [
+    '',
+    'https://example.com/avatar.png',
+    imageDataUrl('svg+xml', Buffer.from('<svg/>')),
+    imageDataUrl('png', Buffer.from('<html>avatar</html>')),
+    imageDataUrl('jpeg', PNG_AVATAR),
+    imageDataUrl('webp', Buffer.from('RIFF1234WAVE')),
+    `data:image/png;base64,${encoded.slice(0, -1)}!`,
+    `data:image/png;base64,${encoded.slice(0, -1)}`,
+    imageDataUrl('png', Buffer.concat([atLimit, Buffer.alloc(1)]))
+  ]) {
+    assert.equal((await updateProfile(app, token, {avatarDataUrl, nickname: '不应保存'}, 400)).code, 'INVALID_AVATAR');
+  }
+  assert.deepEqual((await request(app, 'GET', '/auth/me', {token})).user, accepted.user);
 });
 
 test('password derivation has a process concurrency cap and login limits reset after the window', async t => {
@@ -160,8 +248,13 @@ test('WeChat exchanges fresh codes for one app-scoped user and hides provider er
     }
   });
   const first = await request(app, 'POST', '/auth/wechat', {payload: {code: 'first-code', nickname: '微信园艺师'}});
+  assert.deepEqual(first.user, {id: first.user.id, login: null, nickname: '微信园艺师', isDemo: false,
+    wechatBound: true, avatarUrl: null});
+  const updated = await updateProfile(app, first.token, {nickname: ' 微信小芽 ', avatarDataUrl: imageDataUrl('png', PNG_AVATAR)});
+  const hash = createHash('sha256').update(PNG_AVATAR).digest('hex');
+  assert.deepEqual(updated.user, {...first.user, nickname: '微信小芽', avatarUrl: `/api/v1/auth/avatar/${first.user.id}?v=${hash}`});
   const second = await request(app, 'POST', '/auth/wechat', {payload: {code: 'fresh-code'}});
-  assert.deepEqual(second.user, {id: first.user.id, login: null, nickname: '微信园艺师', isDemo: false, wechatBound: true});
+  assert.deepEqual(second.user, updated.user);
   assert.notEqual(second.token, first.token);
   assert.doesNotMatch(JSON.stringify(first), /mock-openid|mock-session-key|mock-secret/);
   assert.equal(calls[0].url.origin, 'https://api.weixin.qq.com');
@@ -203,6 +296,8 @@ test('demo and regular accounts are isolated, and both can bind an available SIM
   assert.equal(demoResponse.statusCode, 200);
   const demo = demoResponse.json();
   assert.equal(demo.user.isDemo, true);
+  assert.deepEqual(await updateProfile(app, demo.token, {nickname: '不应保存'}, 403),
+    {code: 'DEMO_PROFILE_FORBIDDEN', error: '演示账号不支持修改头像与昵称'});
   assert.equal((await bind(app, demo.token, {method: 'code', payload: REAL_CODE, claimCode: 'SPROUT-B01'}, 403)).code,
     'DEMO_REAL_FORBIDDEN');
   const sim = await bind(app, demo.token, {method: 'code', payload: SIM_CODE, plantName: '试种', species: '蕨类'});
@@ -234,7 +329,8 @@ test('NFC UID, QR URI and manual code use the same binding, with a revision acro
     plantName: ' 雨芽 ', species: '龟背竹'});
   assert.deepEqual(first.chamber, {id: REAL_CODE, chamberCode: REAL_CODE, source: 'REAL', hubNode: 'B',
     bundledNodes: ['A', 'B', 'C'], nfcTagUid: '04AB01FE120080', boundAt: new Date(NOW).toISOString(), bindingRevision: 2});
-  assert.deepEqual(first.plant, {plantName: '雨芽', species: '龟背竹', daysTogether: 1, updatedAt: new Date(NOW).toISOString()});
+  assert.deepEqual(first.plant, {plantName: '雨芽', species: '龟背竹', daysTogether: 1,
+    plantedAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString()});
   await request(app, 'PUT', '/care-profile', {token, payload: {values: ADJUSTED_VALUES, expectedRevision: 1}});
   assert.deepEqual(await bind(app, token, {method: 'code', payload: REAL_CODE, plantName: '不应覆盖'}), first);
   await bind(app, token, {method: 'code', payload: SIM_CODE}, 409);
@@ -359,6 +455,30 @@ test('plants are owner-scoped and care profiles enforce raw types, safe limits, 
   assert.equal(all.revision, 4);
   assert.deepEqual((await request(app, 'GET', '/auth/me', {token})).careProfile, all);
   assert.deepEqual(await request(app, 'GET', '/care-profile', {token: other.token}), initial);
+});
+
+test('plant companionship advances at China midnight and preserves plantedAt on rename', async t => {
+  const {app, advance} = await setup(t);
+  const plantedAt = '2026-12-13T15:59:59.000Z';
+  advance(Date.parse(plantedAt) - NOW);
+  const {token, user} = await register(app, 'plant-days');
+  const {plant} = await request(app, 'PUT', '/plants/current', {token, payload: {plantName: '青芽', species: '绿萝'}});
+  assert.deepEqual(plant, {plantName: '青芽', species: '绿萝', plantedAt, updatedAt: plantedAt, daysTogether: 1});
+  await bind(app, token, {method: 'code', payload: SIM_CODE});
+
+  advance(999);
+  assert.deepEqual((await request(app, 'GET', '/chambers/current', {token})).plant, plant);
+  advance(1);
+  for (const path of ['/chambers/current', '/auth/me', '/console/overview']) {
+    assert.deepEqual((await request(app, 'GET', path, {token})).plant, {...plant, daysTogether: 2});
+  }
+  const rename = {plantName: '新芽', species: '薄荷'};
+  const renamed = await request(app, 'PUT', '/plants/current', {token, payload: rename});
+  assert.deepEqual(renamed.plant, {...plant, ...rename, updatedAt: '2026-12-13T16:00:00.000Z', daysTogether: 2});
+
+  advance(24 * 60 * 60_000);
+  const fresh = await request(app, 'POST', '/auth/login', {payload: {login: user.login, password: PASSWORD}});
+  assert.deepEqual((await request(app, 'GET', '/auth/me', {token: fresh.token})).plant, {...renamed.plant, daysTogether: 3});
 });
 
 test('AI loads only the authenticated plant and rules, and caches advice per identity and rule revision', async t => {

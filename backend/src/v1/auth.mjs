@@ -12,14 +12,38 @@ const MAX_ATTEMPT_KEYS = 1024;
 const WECHAT_TIMEOUT_MS = 5_000;
 const DUMMY_SALT = Buffer.alloc(16);
 const DUMMY_HASH = Buffer.alloc(32);
+const MAX_AVATAR_BYTES = 256 * 1024;
+const MAX_AVATAR_BASE64_LENGTH = Math.ceil(MAX_AVATAR_BYTES / 3) * 4;
+const AVATAR_SIGNATURES = {
+  png: bytes => bytes.toString('hex', 0, 8) === '89504e470d0a1a0a',
+  jpeg: bytes => bytes.toString('hex', 0, 3) === 'ffd8ff',
+  webp: bytes => bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'
+};
 
 export function credentialDigest(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
 function publicUser(row) {
-  const {id, login, nickname, isDemo, wechatBound} = row;
-  return {id, login, nickname, isDemo: Boolean(isDemo), wechatBound: Boolean(wechatBound)};
+  const {id, login, nickname, isDemo, wechatBound, avatarHash} = row;
+  const avatarUrl = avatarHash ? '/api/v1/auth/avatar/' + id + '?v=' + avatarHash : null;
+  return {id, login, nickname, isDemo: Boolean(isDemo), wechatBound: Boolean(wechatBound), avatarUrl};
+}
+
+function parseAvatar(dataUrl) {
+  const invalid = () => new RequestError(400, 'INVALID_AVATAR', '头像须为不超过 256 KiB 的 PNG、JPEG 或 WebP 图片');
+  const header = /^data:image\/(png|jpeg|jpg|webp);base64,/.exec(dataUrl);
+  if (!header) throw invalid();
+  const [prefix, subtype] = header;
+  const encoded = dataUrl.slice(prefix.length);
+  if (!encoded.length || encoded.length > MAX_AVATAR_BASE64_LENGTH || encoded.length % 4 !== 0) throw invalid();
+  const bytes = Buffer.from(encoded, 'base64');
+  const format = subtype === 'jpg' ? 'jpeg' : subtype;
+  // Buffer 的 Base64 解码允许忽略部分无效字符，因此同时校验重新编码的结果。
+  if (bytes.length > MAX_AVATAR_BYTES || bytes.toString('base64') !== encoded || !AVATAR_SIGNATURES[format](bytes)) {
+    throw invalid();
+  }
+  return {mime: 'image/' + format, bytes, hash: createHash('sha256').update(bytes).digest('hex')};
 }
 
 function loginKey(login) {
@@ -149,7 +173,7 @@ export function createAuthService({store, config, clock, timeoutSignal, upstream
       const actual = await derive(password, record?.salt ?? DUMMY_SALT);
       const matches = timingSafeEqual(actual, record?.hash ?? DUMMY_HASH);
       if (!record || !matches) throw new RequestError(401, 'INVALID_CREDENTIALS', '登录名或密码有误');
-      return store.transaction(() => issueSession(row, 'PASSWORD'));
+      return store.transaction(() => issueSession(store.getUserById(row.id), 'PASSWORD'));
     },
 
     async wechat({code, nickname}, ip) {
@@ -168,6 +192,19 @@ export function createAuthService({store, config, clock, timeoutSignal, upstream
       if (!config.allowDemoAuth) throw new RequestError(403, 'DEMO_AUTH_DISABLED', '演示登录已关闭');
       limit(`demo:${ip}`, 20);
       return store.transaction(() => issueSession(store.getDemoUser(new Date(clock()).toISOString()), 'DEMO'));
+    },
+
+    updateProfile(userId, {nickname, avatarDataUrl}) {
+      if (nickname === undefined && avatarDataUrl === undefined) {
+        throw new RequestError(400, 'INVALID_REQUEST', '请提供昵称或头像');
+      }
+      const trimmedNickname = nickname?.trim();
+      if (trimmedNickname !== undefined && (!trimmedNickname || Array.from(trimmedNickname).length > 40)) {
+        throw new RequestError(400, 'INVALID_NICKNAME', '昵称须为 1 到 40 个字符');
+      }
+      const avatar = typeof avatarDataUrl === 'string' ? parseAvatar(avatarDataUrl) : avatarDataUrl;
+      const row = store.updateUserProfile(userId, {nickname: trimmedNickname, avatar}, new Date(clock()).toISOString());
+      return {user: publicUser(row)};
     },
 
     logout(tokenHash) {

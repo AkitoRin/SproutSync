@@ -1,4 +1,7 @@
 import {DEFAULTS, LIMITS, profileSnapshot, saveProfile} from './care-profile.mjs';
+import {registerCommandRoutes} from './commands.mjs';
+import {registerDeviceSessionRoutes} from './device-sessions.mjs';
+import {jsonBody, objectSchema} from './request-body.mjs';
 import {RequestError} from './request-error.mjs';
 
 const login = {type: 'string', minLength: 3, maxLength: 40};
@@ -14,33 +17,13 @@ const ruleSchema = Object.fromEntries(Object.entries(LIMITS).map(([key, {min, ma
   key, {type: 'integer', minimum: min, maximum: max, multipleOf: step}
 ]));
 
-function objectSchema(properties, required) {
-  return {type: 'object', properties, required, additionalProperties: false};
-}
+const isRealHardware = chamber => chamber?.source === 'REAL' && chamber.id === 'SS-CHAMBER-B01';
+const isDemo = session => session.user.isDemo || session.authMethod === 'DEMO';
 
-/** 业务 JSON 的类型在 Fastify 为旧查询参数做自动转换之前检查。 */
-function checkBodyTypes(value, schema) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new RequestError(400, 'INVALID_REQUEST', '请求体必须是 JSON 对象');
-  }
-  for (const [key, property] of Object.entries(schema.properties)) {
-    if (!Object.hasOwn(value, key)) continue;
-    if (property.type === 'object') {
-      checkBodyTypes(value[key], property);
-    } else if (property.type === 'integer' ? !Number.isSafeInteger(value[key]) : typeof value[key] !== property.type) {
-      throw new RequestError(400, 'INVALID_REQUEST', `字段 ${key} 的类型无效`);
-    }
-  }
-}
-
-function jsonBody(properties, required) {
-  const schema = objectSchema(properties, required);
-  return {schema: {body: schema}, async preValidation(request) { checkBodyTypes(request.body, schema); }};
-}
-
-export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleReads, clock}) {
+export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleReads, clock, repository, commands}) {
   app.register(async scope => {
     scope.decorateRequest('personalSession', null);
+    scope.decorateRequest('hardwareChamber', null);
     const parseJson = scope.getDefaultJsonParser('error', 'error');
     scope.removeContentTypeParser('application/json');
     scope.addContentTypeParser('application/json', {parseAs: 'string'}, (request, body, done) => {
@@ -76,6 +59,31 @@ export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleR
     const userId = request => request.personalSession.user.id;
     const now = () => new Date(clock()).toISOString();
 
+    async function requireRealHardware(request) {
+      const {chamber} = chambers.current(userId(request));
+      if (!chamber) throw new RequestError(403, 'CHAMBER_NOT_BOUND', '请先绑定舱体');
+      if (!isRealHardware(chamber)) {
+        throw new RequestError(403, 'SIM_CHAMBER_NO_HARDWARE', '当前舱体没有可远程操作的硬件');
+      }
+      if (isDemo(request.personalSession)) {
+        throw new RequestError(403, 'DEMO_HARDWARE_FORBIDDEN', '演示会话无权操作真实硬件');
+      }
+      request.hardwareChamber = chamber;
+    }
+
+    const hardwareRoute = {...protectedRoute, preHandler: requireRealHardware};
+    registerCommandRoutes(scope, {hardwareRoute, commands, commandStore: repository.commands, personalStore: store});
+    registerDeviceSessionRoutes(scope, {hardwareRoute, repository, commands, clock});
+
+    function saveRules(request) {
+      const id = userId(request);
+      const profile = saveProfile(store, id, request.body, now());
+      const {chamber} = chambers.current(id);
+      if (!isRealHardware(chamber) || isDemo(request.personalSession)) return profile;
+      const deviceSyncRequestId = commands.syncConfig({userId: id, chamberId: chamber.id}, profile.values, 'CARE_PROFILE');
+      return {...profile, deviceSyncRequestId};
+    }
+
     scope.post('/auth/register', jsonBody({login, password, nickname}, ['login', 'password']), async (request, reply) => {
       const result = await auth.register(request.body, request.ip);
       return reply.code(201).send(result);
@@ -91,6 +99,21 @@ export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleR
       ...chambers.current(userId(request)),
       careProfile: profileSnapshot(store.getCareProfile(userId(request)))
     }));
+    scope.put('/auth/profile', {
+      config: routeWithDemoPolicy.config,
+      onRequest: [requireSession, async request => {
+        if (isDemo(request.personalSession)) {
+          throw new RequestError(403, 'DEMO_PROFILE_FORBIDDEN', '演示账号不支持修改头像与昵称');
+        }
+      }],
+      ...jsonBody({nickname: {type: 'string'}, avatarDataUrl: {type: 'string', nullable: true}}, [], {strictProperties: true})
+    }, request => auth.updateProfile(userId(request), request.body));
+    scope.get('/auth/avatar/:userId', (request, reply) => {
+      const avatar = store.getUserAvatar(request.params.userId);
+      if (!avatar) throw new RequestError(404, 'AVATAR_NOT_FOUND', '头像不存在');
+      return reply.type(avatar.mime).header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'public, max-age=3600').send(Buffer.from(avatar.bytes));
+    });
     scope.post('/auth/logout', {...protectedRoute, ...emptyJson}, request => auth.logout(request.personalSession.tokenHash));
 
     const qrTicketBody = jsonBody({ticket}, ['ticket']);
@@ -128,9 +151,9 @@ export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleR
     scope.get('/care-profile', protectedRoute, request => profileSnapshot(store.getCareProfile(userId(request))));
     scope.put('/care-profile', {
       ...protectedRoute, ...jsonBody({values: objectSchema(ruleSchema, ruleFields), expectedRevision: revision}, ['values', 'expectedRevision'])
-    }, request => saveProfile(store, userId(request), request.body, now()));
+    }, saveRules);
     scope.post('/care-profile/reset', {
       ...protectedRoute, ...jsonBody({field: {type: 'string', enum: ruleFields}, expectedRevision: revision}, ['expectedRevision'])
-    }, request => saveProfile(store, userId(request), request.body, now()));
+    }, saveRules);
   }, {prefix: '/api/v1'});
 }

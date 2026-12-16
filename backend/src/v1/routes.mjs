@@ -6,6 +6,7 @@ import {createChamberService} from './chambers.mjs';
 import {createConsoleService} from './console.mjs';
 import {registerPersonalRoutes} from './personal-routes.mjs';
 import {createQrLoginService} from './qr-login.mjs';
+import {objectSchema} from './request-body.mjs';
 import {readUpstreamJson} from './upstream.mjs';
 import {createWeatherService} from './weather.mjs';
 import {createWechatQrRenderer} from './wechat-qr.mjs';
@@ -20,26 +21,22 @@ const location = {
 };
 const plant = {plantName: namedText, species: namedText};
 const nonblankText = {type: 'string', pattern: '\\S'};
-const objectSchema = (properties, required = []) => ({
-  type: 'object', additionalProperties: false, properties, required
-});
-
 const weatherQuery = {
   ...location,
   resolveCity: {enum: ['0', '1']}
 };
 
-export function registerV1Routes(app, {config, repository, fetchImpl, clock, timeoutSignal, getHealth}) {
+export function registerV1Routes(app, {config, repository, fetchImpl, clock, timeoutSignal, getHealth, commands}) {
   const upstream = (url, options) => readUpstreamJson(fetchImpl, url, options);
   const getWeather = createWeatherService({config, clock, timeoutSignal, upstream});
   const advisor = createAdvisorService({config, repository, clock, timeoutSignal, upstream, getWeather});
-  const store = new PersonalStorage(repository);
+  const store = new PersonalStorage(repository, clock);
   const auth = createAuthService({store, config, clock, timeoutSignal, upstream});
   const chambers = createChamberService({store, config, clock});
   const renderWechatQr = createWechatQrRenderer({config, fetchImpl, clock, timeoutSignal});
   const qr = createQrLoginService({store, auth, config, clock, renderWechatQr});
   const consoleReads = createConsoleService({config, repository, store, chambers, clock, getHealth});
-  registerPersonalRoutes(app, {auth, store, chambers, qr, consoleReads, clock});
+  registerPersonalRoutes(app, {auth, store, chambers, qr, consoleReads, clock, repository, commands});
 
   function personalization(request, reply) {
     const session = auth.session(request.headers.authorization);

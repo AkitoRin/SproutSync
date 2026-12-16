@@ -1,13 +1,23 @@
-const USER_FIELDS = `id, login_key AS login, nickname, is_demo AS isDemo, wechat_openid IS NOT NULL AS wechatBound`;
+import {chinaDayIndex} from '../china-calendar.mjs';
+
+const USER_FIELDS = `id, login_key AS login, nickname, is_demo AS isDemo,
+  wechat_openid IS NOT NULL AS wechatBound, avatar_hash AS avatarHash`;
 const CHAMBER_FIELDS = `id, chamber_code AS chamberCode, source, nfc_tag_uid AS nfcTagUid, owner_user_id AS ownerUserId,
   bound_at AS boundAt, binding_revision AS bindingRevision, claim_hash AS claimHash, claim_expires_at AS claimExpiresAt`;
-const PLANT_FIELDS = `plant_name AS plantName, species, days_together AS daysTogether, updated_at AS updatedAt`;
+const PLANT_FIELDS = `plant_name AS plantName, species, planted_at AS plantedAt, updated_at AS updatedAt`;
+
+function plantSnapshot(row, now) {
+  if (!row) return null;
+  const diffDays = chinaDayIndex(now) - chinaDayIndex(Date.parse(row.plantedAt));
+  return {...row, daysTogether: Math.max(1, diffDays + 1)};
+}
 
 /** 业务身份与偏好共用 SQLite 连接和事务，与设备历史使用独立表。 */
 export class PersonalStorage {
-  constructor(sqlite) {
+  constructor(sqlite, clock = Date.now) {
     this.sqlite = sqlite;
     this.database = sqlite.database;
+    this.clock = clock;
   }
 
   transaction(work) { return this.sqlite.transaction(work); }
@@ -44,6 +54,27 @@ export class PersonalStorage {
 
   getUserById(id) {
     return this.database.prepare(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`).get(id);
+  }
+
+  updateUserProfile(id, {nickname, avatar}, at) {
+    const assignments = ['updated_at = ?'];
+    const values = [at];
+    if (nickname !== undefined) {
+      assignments.push('nickname = ?');
+      values.push(nickname);
+    }
+    if (avatar !== undefined) {
+      assignments.push('avatar_mime = ?', 'avatar_bytes = ?', 'avatar_hash = ?');
+      values.push(avatar?.mime ?? null, avatar?.bytes ?? null, avatar?.hash ?? null);
+    }
+    return this.database.prepare(`UPDATE users SET ${assignments.join(', ')} WHERE id = ? RETURNING ${USER_FIELDS}`)
+      .get(...values, id);
+  }
+
+  getUserAvatar(id) {
+    return this.database.prepare(`
+      SELECT avatar_mime AS mime, avatar_bytes AS bytes FROM users WHERE id = ? AND avatar_bytes IS NOT NULL
+    `).get(id);
   }
 
   saveSession({tokenHash, userId, at, expiresAt, authMethod = 'LEGACY'}) {
@@ -143,15 +174,18 @@ export class PersonalStorage {
   }
 
   getPlant(userId) {
-    return this.database.prepare(`SELECT ${PLANT_FIELDS} FROM plants WHERE user_id = ?`).get(userId) ?? null;
+    const row = this.database.prepare(`SELECT ${PLANT_FIELDS} FROM plants WHERE user_id = ?`).get(userId);
+    return plantSnapshot(row, this.clock());
   }
 
   savePlant(userId, {plantName, species}, at) {
-    return this.database.prepare(`
-      INSERT INTO plants (user_id, plant_name, species, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (user_id) DO UPDATE SET plant_name = excluded.plant_name, species = excluded.species, updated_at = excluded.updated_at
+    const row = this.database.prepare(`
+      INSERT INTO plants (user_id, plant_name, species, updated_at, planted_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (user_id) DO UPDATE SET plant_name = excluded.plant_name,
+        species = excluded.species, updated_at = excluded.updated_at
       RETURNING ${PLANT_FIELDS}
-    `).get(userId, plantName, species, at);
+    `).get(userId, plantName, species, at, at);
+    return plantSnapshot(row, this.clock());
   }
 
   getCareProfile(userId) {

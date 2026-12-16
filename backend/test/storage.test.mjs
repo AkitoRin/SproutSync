@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, rmdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -270,7 +270,7 @@ test('disk reopen preserves receipts, source isolation and retired session decis
     assert.equal(storage.listDevices({now: at(4)})[0].lastSeenAt, at(1));
     assert.deepEqual(storage.listDevices({source: 'SIM'}), []);
     assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
+      .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
   } finally {
     storage?.close();
     rmSync(directory, {recursive: true, force: true});
@@ -334,7 +334,7 @@ test('forward migration upgrades a disk database already using receipt migration
     assert.equal(storage.database.prepare("SELECT boot_id AS bootId FROM boot_sessions WHERE status = 'active'").get().bootId,
       'known-v2-session');
     assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
+      .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.equal(storage.listTelemetry('B')[0].bootId, 'unknown-v3-session');
   } finally {
     legacy?.close();
@@ -374,7 +374,7 @@ test('004 to 005 disk upgrade preserves observed sessions and seeds two unbound 
 
     storage = new SqliteStorage(databasePath);
     assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-      .map(row => row.version), [1, 2, 3, 4, 5, 6]);
+      .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.equal(storage.listTelemetry('B')[0].seq, 18);
     assert.equal(storage.database.prepare('SELECT status FROM boot_sessions WHERE boot_id = ?').get('old-active').status, 'active');
     assert.equal(storage.database.prepare('SELECT evidence FROM session_confirmations').get().evidence, 'serial fixture');
@@ -396,3 +396,63 @@ test('004 to 005 disk upgrade preserves observed sessions and seeds two unbound 
     rmSync(directory, {recursive: true, force: true});
   }
 });
+
+for (const version of [6, 7]) {
+  test(`00${version} disk upgrade to 008 preserves data and backfills plant start times`, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sproutsync-v8-migration-'));
+    const databasePath = join(directory, 'legacy.sqlite');
+    let legacy;
+    let storage;
+    try {
+      legacy = new DatabaseSync(databasePath);
+      legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+      const migrations = ['001_initial.sql', '002_receipts_and_observed_sessions.sql', '003_candidate_boot_sessions.sql',
+        '004_session_confirmations.sql', '005_auth_chambers_care_profiles.sql', '006_qr_web_login.sql', '007_device_commands.sql'];
+      for (const [index, filename] of migrations.slice(0, version).entries()) {
+        legacy.exec(readFileSync(new URL(`../database/migrations/${filename}`, import.meta.url), 'utf8'));
+        legacy.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, START);
+      }
+      legacy.prepare(`
+        INSERT INTO users (id, nickname, created_at, updated_at) VALUES ('bound-owner', '已绑定', ?, ?), ('unbound-owner', '未绑定', ?, ?)
+      `).run(START, START, START, START);
+      legacy.prepare("UPDATE chambers SET owner_user_id = 'bound-owner', bound_at = ? WHERE source = 'SIM'").run(at(1));
+      legacy.prepare(`
+        INSERT INTO plants (user_id, plant_name, species, days_together, updated_at)
+        VALUES ('bound-owner', '青芽', '绿萝', 3, ?), ('unbound-owner', '花花', '薄荷', 2, ?)
+      `).run(at(5), at(9));
+      if (version === 7) {
+        legacy.prepare(`
+          INSERT INTO device_commands (request_id, user_id, action, origin, command_json, status, issued_at, updated_at)
+          VALUES ('legacy-command', 'bound-owner', 'SET_LIGHT', 'WEB', '{}', 'completed', ?, ?)
+        `).run(START, START);
+      }
+      legacy.close();
+      legacy = null;
+
+      storage = new SqliteStorage(databasePath);
+      const {database} = storage;
+      assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+        .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+      const plants = database.prepare('SELECT * FROM plants ORDER BY user_id').all().map(row => ({...row}));
+      assert.deepEqual(plants, [
+        {user_id: 'bound-owner', plant_name: '青芽', species: '绿萝', days_together: 3, updated_at: at(5), planted_at: at(1)},
+        {user_id: 'unbound-owner', plant_name: '花花', species: '薄荷', days_together: 2, updated_at: at(9), planted_at: at(9)}
+      ]);
+      const user = database.prepare("SELECT nickname, avatar_mime, avatar_bytes, avatar_hash FROM users WHERE id = 'bound-owner'").get();
+      assert.deepEqual({...user}, {nickname: '已绑定', avatar_mime: null, avatar_bytes: null, avatar_hash: null});
+      assert.throws(() => database.prepare(`
+        UPDATE users SET avatar_mime = 'image/png', avatar_bytes = ?, avatar_hash = ? WHERE id = 'bound-owner'
+      `).run('text', 'a'.repeat(64)), /cannot store TEXT value in BLOB column/);
+      assert.equal(database.prepare("SELECT bound_at FROM chambers WHERE owner_user_id = 'bound-owner'").get().bound_at, at(1));
+      if (version === 7) {
+        assert.equal(database.prepare("SELECT status FROM device_commands WHERE request_id = 'legacy-command'").get().status,
+          'completed');
+      }
+    } finally {
+      legacy?.close();
+      storage?.close();
+      rmSync(databasePath, {force: true});
+      rmdirSync(directory);
+    }
+  });
+}

@@ -78,7 +78,7 @@ test('005 to 006 migrates a disk database, retains the existing account and bind
 
   storage = new SqliteStorage(databasePath);
   assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-    .map(row => row.version), [1, 2, 3, 4, 5, 6]);
+    .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(storage.database.prepare('SELECT auth_method FROM user_sessions').get().auth_method, 'LEGACY');
   assert.equal(storage.database.prepare("SELECT type FROM sqlite_master WHERE name = 'idx_qr_web_logins_expires_at'").get().type, 'index');
   storage.close();
@@ -88,6 +88,7 @@ test('005 to 006 migrates a disk database, retains the existing account and bind
   const me = await request(app, 'GET', '/auth/me', {token: oldToken});
   assert.equal(me.authMethod, 'LEGACY');
   assert.equal(me.user.id, 'v5-user');
+  assert.equal(me.user.avatarUrl, null);
   assert.equal(me.chamber.source, 'SIM');
   assert.equal(me.plant.plantName, '芽');
   assert.equal(me.careProfile.revision, 4);
@@ -218,7 +219,11 @@ test('WeChat credentials require a verified mini-program session for authorizati
   }
   await qr(app, 'scan', {payload, token: mini.token});
   await qr(app, 'confirm', {payload, token: mini.token});
-  assert.deepEqual((await qr(app, 'exchange', {payload: proof(login)})).user, mini.user);
+  const {user: updated} = await request(app, 'PUT', '/auth/profile', {
+    token: mini.token, payload: {nickname: '小芽', avatarDataUrl: `data:image/png;base64,${PNG.toString('base64')}`}
+  });
+  assert.deepEqual(updated, {...mini.user, nickname: '小芽', avatarUrl: `/api/v1/auth/avatar/${mini.user.id}?v=${digest(PNG)}`});
+  assert.deepEqual((await qr(app, 'exchange', {payload: proof(login)})).user, updated);
 });
 
 test('stable_token is shared by concurrent creations and refreshes exactly five minutes early', async t => {
@@ -367,7 +372,7 @@ test('console verifies ownership on every request and isolates live readings, al
   assert.equal(real.accessState, 'READY');
   assert.deepEqual(real.chamber, bound.chamber);
   assert.deepEqual(real.plant, bound.plant);
-  assert.deepEqual(real.health, {ok: true, mqttConnected: true, subscriptionsReady: true, commandHandling: 'disabled'});
+  assert.deepEqual(real.health, {ok: true, mqttConnected: true, subscriptionsReady: true, commandHandling: 'enabled'});
   assert.equal(real.devices.A.latestTelemetry.lux, 1500);
   assert.equal(real.devices.A.latestTelemetry.seq, 1);
   assert.equal(real.devices.A.latestTelemetry.bootId, 'REAL-A-boot');
@@ -458,6 +463,8 @@ test('a demo token issued before disabling demo login gets an explicit denial on
   storage.database.prepare(`INSERT INTO user_sessions (token_hash, user_id, created_at, expires_at, auth_method)
     VALUES (?, 'previous-demo', ?, ?, 'DEMO')`).run(digest(token), iso(), iso(NOW + 60_000));
   await request(app, 'GET', '/auth/me', {token, status: 401});
+  assert.deepEqual(await request(app, 'PUT', '/auth/profile', {token, payload: {nickname: '不应保存'}, status: 403}),
+    {code: 'DEMO_PROFILE_FORBIDDEN', error: '演示账号不支持修改头像与昵称'});
   assert.equal((await request(app, 'GET', '/console/overview', {token, status: 403})).code, 'DEMO_CONSOLE_FORBIDDEN');
   const login = await createTicket(app);
   assert.equal((await qr(app, 'scan', {token, payload: {ticket: login.ticket}, status: 403})).code, 'DEMO_QR_FORBIDDEN');

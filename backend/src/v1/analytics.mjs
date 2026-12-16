@@ -1,8 +1,6 @@
+import {CHINA_OFFSET_HOURS, CHINA_OFFSET_MS, DAY_MS, chinaDayIndex} from '../china-calendar.mjs';
 import {hasStateFault, LIGHT_TARGET_LUX, SOIL_MIN, SOIL_MAX} from './care-rules.mjs';
 
-const DAY_MS = 24 * 60 * 60_000;
-const CHINA_OFFSET_HOURS = 8;
-const CHINA_OFFSET_MS = CHINA_OFFSET_HOURS * 60 * 60_000;
 const BREAKDOWN = [
   {key: 'light', label: '光照达标', color: '#0a66d6'},
   {key: 'water', label: '水分舒适', color: '#ea7b2a'},
@@ -60,7 +58,7 @@ function dailyGuard(nodes, endOfWindow, maxAgeMs) {
 }
 
 export function careDateWindow(now, days) {
-  const today = Math.floor((now + CHINA_OFFSET_MS) / DAY_MS) * DAY_MS - CHINA_OFFSET_MS;
+  const today = chinaDayIndex(now) * DAY_MS - CHINA_OFFSET_MS;
   return {today, from: today - (days - 1) * DAY_MS};
 }
 

@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {createApp} from '../src/app.mjs';
-import {loadConfig, PROJECT_ROOT, INBOUND_SUBSCRIPTIONS} from '../src/config.mjs';
+import {ACK_TOPIC, COMMAND_TOPIC, loadConfig, PROJECT_ROOT, INBOUND_SUBSCRIPTIONS} from '../src/config.mjs';
 import {createMqttIngress, validateIncomingPayload} from '../src/mqtt-ingress.mjs';
 import {SqliteStorage} from '../src/storage/sqlite.mjs';
 import {createConsoleService} from '../src/v1/console.mjs';
@@ -58,7 +58,7 @@ test('default database path is fixed to the project, independently of process cw
   assert.throws(() => loadConfig({SPROUTSYNC_MQTT_URL: 'mqtt://user:secret@example.invalid'}));
 });
 
-test('QoS 0/1/1 and SUBACK are checked; reconnect restores subscriptions', async () => {
+test('telemetry, state, event and ack/B QoS are checked and reconnect restores subscriptions', async () => {
   const client = fakeTransport();
   let options;
   const ingress = createMqttIngress({
@@ -66,7 +66,10 @@ test('QoS 0/1/1 and SUBACK are checked; reconnect restores subscriptions', async
     mqttClientFactory: (url, value) => { options = value; return client; }
   });
   client.emit('connect');
-  assert.deepEqual(client.subscriptions[0], INBOUND_SUBSCRIPTIONS);
+  assert.deepEqual(client.subscriptions[0], {
+    'sproutsync/v1/telemetry/+': {qos: 0}, 'sproutsync/v1/state/+': {qos: 1},
+    'sproutsync/v1/event/+': {qos: 1}, 'sproutsync/v1/ack/B': {qos: 1}
+  });
   assert.equal(options.protocolVersion, 4);
   assert.equal(ingress.status.subscriptionsReady, true);
   client.emit('close');
@@ -76,6 +79,36 @@ test('QoS 0/1/1 and SUBACK are checked; reconnect restores subscriptions', async
   assert.equal(client.subscriptions.length, 2);
   assert.equal(ingress.status.subscriptionsReady, true);
   await ingress.close();
+});
+
+test('ack/B passes only its own contract while publishing validates command/B and requires a connection', async () => {
+  const ack = fixture('ack-B.valid.json');
+  assert.equal(validateIncomingPayload(ACK_TOPIC, JSON.stringify(ack)).ok, true);
+  assert.equal(validateIncomingPayload(ACK_TOPIC, JSON.stringify({...ack, requestId: undefined})).ok, false);
+  assert.equal(validateIncomingPayload(ACK_TOPIC, JSON.stringify({...ack, senderId: 'A'})).ok, false);
+  assert.equal(validateIncomingPayload('sproutsync/v1/ack/A', JSON.stringify(ack)).ok, false);
+
+  const client = fakeTransport();
+  const sent = [];
+  client.publish = (topic, payload, options, callback) => {
+    sent.push({topic, command: JSON.parse(payload), options});
+    callback();
+  };
+  const ingress = createMqttIngress({config: loadConfig({}), logger: silent, mqttClientFactory: () => client});
+  try {
+    const water = fixture('command-B.valid.json');
+    assert.throws(() => ingress.publishCommand(water), {code: 'MQTT_NOT_CONNECTED', statusCode: 503});
+    client.emit('connect');
+    const actions = [water.data, {action: 'SET_LIGHT', lightOn: false}, {action: 'STOP_ALL'},
+      {action: 'UPDATE_CONFIG', config: {autoLight: true}}];
+    for (const data of actions) {
+      const command = {...water, data};
+      assert.throws(() => ingress.publishCommand({...command, targetNodeId: 'C'}), /Invalid command\/B envelope/);
+      await ingress.publishCommand(command);
+      assert.deepEqual(sent.at(-1), {topic: COMMAND_TOPIC, command, options: {qos: 1, retain: false}});
+    }
+    assert.equal(sent.length, actions.length);
+  } finally { await ingress.close(); }
 });
 
 test('SUBACK rejection, missing grants and QoS downgrade do not report ready', async () => {
@@ -145,7 +178,7 @@ test('Fastify pipeline persists valid SIM data and isolates invalid Schema', asy
     const health = (await app.inject('/health')).json();
     assert.equal(health.mqttConnected, true);
     assert.equal(health.subscriptionsReady, true);
-    assert.equal(health.commandHandling, 'disabled');
+    assert.equal(health.commandHandling, 'enabled');
     assert.equal((await app.inject('/devices/D/telemetry')).statusCode, 400);
     assert.equal((await app.inject('/devices/B/telemetry?source=UNKNOWN')).statusCode, 400);
     assert.equal((await app.inject('/devices/B/telemetry?limit=201')).statusCode, 400);
@@ -156,7 +189,7 @@ test('Fastify health distinguishes a running HTTP app from a connected/subscribe
   const app = await createApp({storage: new SqliteStorage(':memory:'), startMqtt: false});
   try {
     assert.deepEqual((await app.inject('/health')).json(), {
-      ok: true, mqttConnected: false, subscriptionsReady: false, mqttError: null, commandHandling: 'disabled'
+      ok: true, mqttConnected: false, subscriptionsReady: false, mqttError: null, commandHandling: 'enabled'
     });
     assert.deepEqual((await app.inject('/devices')).json(), []);
   } finally { await app.close(); }
@@ -177,7 +210,7 @@ test('C pot events drive a separate live posture, respecting source, sequence an
   const consoleService = createConsoleService({
     config: loadConfig({}), repository: storage, store: {getCareProfile: () => null},
     chambers: {current: () => ({chamber: {source: 'SIM'}})}, clock: () => now,
-    getHealth: () => ({ok: true, mqttConnected: false, subscriptionsReady: false, commandHandling: 'disabled'})
+    getHealth: () => ({ok: true, mqttConnected: false, subscriptionsReady: false, commandHandling: 'enabled'})
   });
   const alerts = () => consoleService.overview({user: {id: 'test'}, authMethod: 'PASSWORD'}).alerts.map(alert => alert.code);
   const potTilt = async () => {

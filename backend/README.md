@@ -1,6 +1,6 @@
 # SproutSync 后端怎么运行
 
-后端把开发板消息变成可查询的历史记录：Mosquitto → mqtt.js → contract 校验 → SQLite → Fastify HTTP。它不发布命令，也不控制水泵、灯或 B 的本地安全状态机。
+后端接收开发板上报，通过契约校验写入 SQLite，并提供 Fastify HTTP 查询。已绑定真实舱体的用户可以向 B 下发命令并查询回执。水泵、补光和急停的实际执行由 B 的本地安全状态机裁决。
 
 ## 本机启动
 
@@ -31,7 +31,7 @@ Node.js 24 LTS 使用内置 `node:sqlite`，无需另装数据库服务；运行
 
 可在浏览器访问 `http://127.0.0.1:3000/devices/B/telemetry`。查询结果为历史记录，不意味着设备此刻在线。
 
-`/health.mqttConnected` 表示 CONNECT/CONNACK 成功；`subscriptionsReady` 表示全部 SUBACK 授权符合要求。HTTP 可以访问不代表 MQTT 已登录，MQTT 已登录也不代表已收到开发板数据。
+`/health.mqttConnected` 表示 CONNECT/CONNACK 成功，`subscriptionsReady` 表示全部 SUBACK 授权符合要求，`commandHandling` 显示命令功能为 `enabled`。通过命令查询接口查看设备回执。
 
 ## 天气、AI 顾问和养护分析
 
@@ -54,7 +54,7 @@ AI 上下文将过期或质量异常的传感器值置空。规则和模型提�
 
 ## 登录、一舱绑定和个人守护规则
 
-下表路径以 `/api/v1` 开头。个人接口需要 `Authorization: Bearer <token>`，登录结果包含 `token`、`expiresAt` 和 `user`。会话自签发起有效 24 小时，退出吊销当前会话。
+下表路径以 `/api/v1` 开头。登录结果包含 `token`、`expiresAt` 和 `user`。需要认证的个人操作使用 `Authorization: Bearer <token>`。会话自签发起有效 24 小时，退出吊销当前会话。
 
 | 请求 | 请求体与结果 |
 |---|---|
@@ -63,20 +63,40 @@ AI 上下文将过期或质量异常的传感器值置空。规则和模型提�
 | `POST /auth/wechat` | `{code,nickname?}`，后端用临时 code 向微信换取身份。配置缺失返回 `503 WECHAT_NOT_CONFIGURED` |
 | `POST /auth/demo` | 取得共用 SIM 演示账号的会话，关闭时返回 `403` |
 | `GET /auth/me` | `{user,authMethod,chamber,plant,careProfile}` |
+| `PUT /auth/profile` | 需 Bearer。`{nickname?,avatarDataUrl?}` 至少提供一项，返回 `{user}`。昵称去首尾空白后为 1–40 个字符。`avatarDataUrl:null` 清除头像 |
+| `GET /auth/avatar/:userId` | 公开读取头像。返回图像字节及匹配的 `Content-Type`、`X-Content-Type-Options: nosniff` 和 `Cache-Control: public, max-age=3600`。用户或头像不存在时返回 `404` |
 | `POST /auth/logout` | `{ok:true}` |
 | `GET /chambers/current` | `{chamber,plant}`，未绑定时 `chamber:null` |
 | `POST /chambers/bind` | `{method,payload,claimCode?,plantName?,species?}`，`method` 为 `nfc`、`qr` 或 `code`。成功返回 `{chamber,plant}` |
 | `POST /chambers/unbind` | `{bindingRevision}`，解绑返回 `{ok:true,chamber:null,plant}`，旧版本返回 `409` |
-| `PUT /plants/current` | `{plantName,species}`，返回 `{plant}`。档案包含 `plantName`、`species`、`daysTogether`、`updatedAt` |
+| `PUT /plants/current` | `{plantName,species}`，返回 `{plant}`。档案包含 `plantName`、`species`、`plantedAt`、`daysTogether`、`updatedAt` |
 | `GET /care-profile` | `{values,defaults,limits,revision,applyMode,updatedAt}`。未保存时使用版本 `1`、`updatedAt:null` |
 | `PUT /care-profile` | `{values,expectedRevision}`，`values` 包含四个整数规则。成功返回更新后的完整快照 |
 | `POST /care-profile/reset` | `{field?,expectedRevision}`，逐项或全部恢复默认。更新和重置遇到版本冲突均返回 `409`，响应携带 `current` |
+
+账号响应中的 `user.avatarUrl` 为带内容哈希的相对路径，没有头像时为 `null`。头像上传接受 Base64 编码的 PNG、JPEG 或 WebP Data URL，解码上限为 256 KiB，类型标记须与图像文件头匹配。无效图片返回 `400 INVALID_AVATAR`。演示账号修改头像或昵称时返回 `403 DEMO_PROFILE_FORBIDDEN`。
+
+`008` 迁移用舱体绑定时间回填已有植物的 `plantedAt`，未绑定时使用原 `updatedAt`。新档案以首次保存时间为准，更新名称或品种时保留该时间。`daysTogether` 按中国日历日（UTC+8）计算，建档当天为 1，次日为 2。
 
 `005` 迁移预置 `SS-CHAMBER-B01`（REAL）和 `SS-DEMO-B01`（SIM）。绑定 URI 示例为 `sproutsync://bind?chamber=SS-CHAMBER-B01&claim=...`，也可传舱体码或已登记的 NFC UID。UID 忽略冒号、横杠和大小写。绑定返回 B 作为中心节点，以及同源的 A/B/C。解绑后植物与规则仍归原账号。演示账号只能认领 SIM 舱，正式账号也可绑定未占用的 SIM 舱。
 
 设置 `SPROUTSYNC_REAL_CHAMBER_NFC_UID` 后，启动时会同步 REAL 舱的 UID。配置的 `SPROUTSYNC_REAL_CHAMBER_CLAIM_CODE` 自首次加载或换码起有效 15 分钟，认领成功后核销，同码重启仍沿用原有效期。用新码重启可重新发放。非生产环境且未配置认领码时，可用公开演示码 `SPROUT-B01`。公网部署使用 `NODE_ENV=production`、HTTPS 和独立认领码。`SPROUTSYNC_ALLOW_DEMO_AUTH` 留空时按环境取默认值，本地开发启用，生产关闭。微信登录使用模板中的 AppID 和 Secret，正式小程序还需配置 HTTPS 请求合法域名。
 
-守护规则的 `applyMode` 为 `advisory_only`。前端在 5 秒撤销窗口内保留草稿，确认或倒计时结束后提交。带有效 Bearer 的 AI 请求会使用个人植物与规则偏好。匿名请求沿用公开的实验数据接口和现有行为。全程由 B 的本地安全策略裁决硬件动作。
+守护规则快照和个性化 AI 响应沿用 `applyMode: "advisory_only"`。已绑定真实舱体的用户更新或重置规则后，后端在 MQTT 在线时尝试向 B 发布 `UPDATE_CONFIG`，同步当前四项规则。保存无需等待发布确认或设备回执。`deviceSyncRequestId` 可用于查询下发结果，离线时为 `null`，规则保存仍返回 `200`。
+
+## B 板远程控制
+
+下列 `/api/v1` 接口需要有效 Bearer、非演示账号及已绑定的 REAL 舱 `SS-CHAMBER-B01`。未绑定与 SIM 舱分别返回 `403 CHAMBER_NOT_BOUND` 和 `403 SIM_CHAMBER_NO_HARDWARE`。下发时 MQTT 离线返回 `503 MQTT_NOT_CONNECTED`，历史查询仍可用。
+
+| 请求 | 请求体与行为 |
+|---|---|
+| `POST /commands/water` | `{durationMs?,origin?}`。下发 `WATER_ONCE`，时长为 500–3000 毫秒且受 `waterMaxSec` 限制。默认取 2000 毫秒与规则上限中的较小值 |
+| `POST /commands/light` | `{lightOn,durationMs?,autoResume?,origin?}`。下发 `SET_LIGHT`，可选时长为 1000–86400000 毫秒。`autoResume:true` 下发 `UPDATE_CONFIG` 并设置 `autoLight:true` |
+| `POST /commands/stop` | `{resume?,origin?}`。下发 `STOP_ALL`，`resume:true` 下发 `UPDATE_CONFIG` 并设置 `clearStop:true` |
+| `GET /commands/:requestId` | 返回当前舱体的一条命令记录，包含 `command`、`ack`、状态、原因码、实际时长和服务端时间戳 |
+| `GET /commands?limit=20` | 返回 `{commands}`，按下发时间从新到旧列出当前舱体记录。`limit` 允许 1–200 |
+
+手动命令的 `origin` 可取 `MP` 或 `WEB`，默认为 `WEB`。命令以 `pending` 入库，随后发布到 `sproutsync/v1/command/B`，使用 QoS 1、8 秒 TTL 和 `retain:false`。首条匹配的 B 回执入库后返回 `200`，请读取记录中的 `status` 判断执行结果。等待 2.5 秒无回执时返回 `202` 与 `status:"pending"`，后续回执到达时仍会入库。已结束的记录保留终态。
 
 ## 网页扫码登录与控制台
 
@@ -105,8 +125,9 @@ AI 上下文将过期或质量异常的传感器值置空。规则和模型提�
 | `sproutsync/v1/telemetry/+` | 0 |
 | `sproutsync/v1/state/+` | 1 |
 | `sproutsync/v1/event/+` | 1 |
+| `sproutsync/v1/ack/B` | 1 |
 
-每次重连重新订阅并检查实际 grant。拒绝、缺失或降级授权不会报告订阅就绪。入口不接收 command/ack；ACK 和远程控制留待后续阶段。
+每次重连重新订阅并检查实际 grant。拒绝、缺失或降级授权不会报告订阅就绪。ACK 写入与其他设备上报共用序号去重和冲突审计。只有非 retained 的 REAL/B 回执能更新匹配请求 ID 及动作的命令记录。设备观察摘要继续使用遥测、状态和事件。
 
 QoS1 的投递确认不等于数据库提交确认。目前 SQLite 错误会回滚事务并反映到 `/health.mqttError`，但未实现持久收件箱或数据库提交后再 PUBACK 的流程，不能承诺故障下端到端零丢失。
 
@@ -119,14 +140,23 @@ JSON 需为 UTF-8 且不超过 8192 字节。非法 Schema、Topic/身份不一�
 - state 投影有自己的序号：更大的 telemetry 序号不会挡住同会话较新的 state；旧 state 不能覆盖新 state。
 - retained 只存历史，不当作当前快照，也不刷新在线观察。
 - REAL/SIM 分别保存和查询，模拟节点不能覆盖真实节点摘要。
-- 已有会话时，未知 boot 先成为 candidate，不自动替换当前会话；存在候选冲突时，原快照标为 stale。可由本机操作者对照串口明确确认，操作方法见下节；没有 HTTP 确认入口，也不自动选择候选。
+- 已有会话时，未知 boot 先保存为 candidate。存在候选会话时原快照标为 stale，等待舱体用户通过 HTTP 显式确认，或由本机操作者对照串口使用 CLI 确认。
 - `observedFresh` 仅表示服务端在配置窗口内观察过这条消息。默认 30 秒可配置，不代表设备生成时间可信、LWT 在线或合盖已安全确认。`timeTrusted/generatedAtVerified/trustedForControl/safetyConfirmed` 均为 false。
 
-固件已改为硬件随机 bootId，2026-11-18 两次复位的不同编号及真实入库已验证，本机会话人工确认也已实测。可信时间/挑战机制、LWT 和 B 本地安全判断尚未完成。因此当前接口用于展示和排障，不授予执行器启动许可。
+固件已改为硬件随机 bootId，2026-11-18 两次复位的不同编号及真实入库已验证，本机会话人工确认也已实测。该流程的观察标记供展示和排障使用。执行器按 B 本地策略处理收到的命令。
 
 ## 开发板重启后，怎样确认新会话
 
-bootId 相当于“这次开机的编号”。随机编号不包含时间先后；后端仅凭陌生编号，无法区分刚重启的设备和迟到的旧报文。因此先保存历史，等本机操作者对照串口后再切换设备摘要。
+bootId 是本次开机的随机编号。后端先记录候选并保留当前会话，等待显式确认。
+
+| 请求 | 结果 |
+|---|---|
+| `GET /api/v1/devices/sessions` | 返回 A/B/C 的 `active` 会话摘要、`freshCandidates` 和 `hasPendingRebootCandidates` |
+| `POST /api/v1/devices/sessions/confirm-online` | 可传 `{nodes?,evidence?}`。默认检查 A/B/C，按节点选择最新合格候选，在同一事务内更新会话和摘要并写审计。返回每个节点的 `results` 及 `deviceSyncRequestId` |
+
+两个接口均使用与远程命令相同的 REAL 舱体鉴权。候选须在最近 60 秒内收到最高序号对应的非 retained 实时报文，且整个会话没有身份内容冲突。后端以 `user:<id>` 记录操作者和依据。成功升格至少一块板且 MQTT 在线时，后端尝试向 B 下发 `UPDATE_CONFIG`，设置 `acceptNewSessions:true`。`GET /devices` 和 `GET /api/v1/console/overview` 带有 `hasFreshCandidate`、`candidateBootId` 和 `candidateLastSeenAt`。确认后的摘要仍按配置的观察窗口判断新鲜度，状态快照等待确认序号之后的新状态。
+
+### 本机 CLI
 
 在项目根目录列出 B 的真实会话：
 
@@ -144,7 +174,7 @@ npm run session:confirm --workspace=@sproutsync/backend -- --node B --boot '<串
 
 切换、退休旧会话、更新摘要、写入 `session_confirmations` 审计在同一事务中完成；审计记录保存操作者、现场依据和原始接收时间。确认不会把旧 state 升格为当前快照；之后只有超过确认序号的新 state 才可建立快照。REAL/SIM 分开操作，模拟验证需显式加 `--source SIM`。
 
-这是本机排障用的人工会话选择，不是自动重启认证，也不能证明历史 `CLOSED` 仍然安全。重启可信确认的自动化需要另行设计，当前不增加 MQTT 消息类型或控制接口。
+CLI 是本机排障入口。现场操作员通过串口提供证据，B 继续独立判断执行器安全。
 
 ## 如何验证
 
@@ -161,7 +191,7 @@ $env:SPROUTSYNC_TEST_MOSQUITTO_PATH = 'P:\Infrastructure\Mosquitto\mosquitto.exe
 npm test --workspace=@sproutsync/backend
 ```
 
-它只创建回环监听的临时 Broker，输出写入 `__AGENT/scratch/`，不改现有 Windows 服务。输入标为 SIM，不能替代真实开发板验收。没有设置该变量时，这项外部集成测试明确跳过，其他测试仍执行。
+回环测试启动独立的临时 Broker，使用 SIM 遥测及模拟 B 回执验证发布、入库和重启后查询，结束后清理临时文件。实体开发板验收单独进行。没有设置该变量时，这项外部集成测试跳过。
 
 真实 B 被动验收：
 

@@ -10,16 +10,19 @@ import {fileURLToPath} from 'node:url';
 /** 固定项目根路径 */
 // import.meta.url：当前这个模块文件自己的地址，解析相对路径时以它为锚点。fileURLToPath：把 file:// URL 转成本机路径。
 export const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const COMMAND_TOPIC = 'sproutsync/v1/command/B';
+export const ACK_TOPIC = 'sproutsync/v1/ack/B';
 // 声明 SERVER 订阅的主题
 export const INBOUND_TOPICS = Object.freeze([
-  'sproutsync/v1/telemetry/+', 'sproutsync/v1/state/+', 'sproutsync/v1/event/+'
+  'sproutsync/v1/telemetry/+', 'sproutsync/v1/state/+', 'sproutsync/v1/event/+', ACK_TOPIC
 ]);
 // 冻结主题与对应的订阅 QoS
 // Object.freeze(x) 浅冻结，让对象变成只读：不能加属性、不能删属性、不能改属性值
 export const INBOUND_SUBSCRIPTIONS = Object.freeze({
   [INBOUND_TOPICS[0]]: Object.freeze({qos: 0}),
   [INBOUND_TOPICS[1]]: Object.freeze({qos: 1}),
-  [INBOUND_TOPICS[2]]: Object.freeze({qos: 1})
+  [INBOUND_TOPICS[2]]: Object.freeze({qos: 1}),
+  [ACK_TOPIC]: Object.freeze({qos: 1})
 });
 
 /** 严格检查整数配置，避免错误端口或负数超时被静默忽略 */

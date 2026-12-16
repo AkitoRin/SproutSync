@@ -9,6 +9,8 @@ import {mkdirSync, readFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
+import {ACK_TOPIC} from '../config.mjs';
+import {DeviceCommandStorage} from './device-commands.mjs';
 
 const MIGRATIONS = Object.freeze([
   [1, '001_initial.sql'],
@@ -16,7 +18,9 @@ const MIGRATIONS = Object.freeze([
   [3, '003_candidate_boot_sessions.sql'],
   [4, '004_session_confirmations.sql'],
   [5, '005_auth_chambers_care_profiles.sql'],
-  [6, '006_qr_web_login.sql']
+  [6, '006_qr_web_login.sql'],
+  [7, '007_device_commands.sql'],
+  [8, '008_user_avatar_and_plant_start.sql']
 ].map(([version, filename]) => ({
   version,
   sql: readFileSync(fileURLToPath(new URL('../../database/migrations/' + filename, import.meta.url)), 'utf8')
@@ -24,8 +28,21 @@ const MIGRATIONS = Object.freeze([
 
 const NODE_ROLES = Object.freeze({A: 'collector', B: 'executor', C: 'maintenance'});
 const DEFAULT_OBSERVATION_WINDOW_MS = 30_000;
+export const ONLINE_SESSION_WINDOW_MS = 60_000;
 const nullable = value => value === null || value === undefined ? null : value;
 const retainedValue = value => value === null ? null : Boolean(value);
+
+const sessionSummary = `
+  SELECT session.source, session.node_id AS nodeId, session.boot_id AS bootId,
+         session.status, session.highest_seq AS highestSeq,
+         session.first_observed_at AS firstObservedAt, session.last_observed_at AS lastObservedAt,
+         receipt.received_at AS latestLiveReceivedAt
+  FROM boot_sessions AS session
+  LEFT JOIN message_receipts AS receipt
+    ON receipt.source = session.source AND receipt.node_id = session.node_id
+      AND receipt.boot_id = session.boot_id AND receipt.seq = session.highest_seq
+      AND receipt.metadata_known = 1 AND receipt.retained = 0
+`;
 
 /** 统一对象键顺序，避免同一 JSON 仅因字段排列不同被误判为内容冲突。 */
 function canonicalJson(value) {
@@ -47,6 +64,15 @@ function utcTimestamp(value) {
   const timestamp = new Date(value);
   if (!Number.isFinite(timestamp.getTime())) throw new TypeError('receivedAt 必须是有效的服务端接收时间');
   return timestamp.toISOString();
+}
+
+function confirmationAudit({evidence, actor, confirmedAt}) {
+  evidence = evidence?.trim();
+  actor = actor?.trim();
+  if (!evidence || evidence.length > 1024 || !actor || actor.length > 64) {
+    throw new TypeError('必须提供有界的现场依据 evidence 和操作者 actor；不要填写密码');
+  }
+  return {evidence, actor, confirmedAt: utcTimestamp(confirmedAt ?? Date.now())};
 }
 
 /** MQTT 标志来自入站报文元数据，不从设备自行声明的 JSON 推断。 */
@@ -111,6 +137,7 @@ export class SqliteStorage {
       )
     `);
     this.applyMigrations();
+    this.commands = new DeviceCommandStorage(this.database);
   }
 
   /** 按版本顺序执行迁移；失败时数据库仍保持迁移前状态。 */
@@ -142,14 +169,15 @@ export class SqliteStorage {
    * 保存已通过 Topic、Schema 和身份语义校验的消息。
    *
    * @param {string} topic 已通过契约校验的 MQTT Topic。
-   * @param {object} message 已校验的 telemetry、state 或 event 消息。
+   * @param {object} message 已校验的 telemetry、state、event 或 ack 消息。
    * @param {string} receivedAt 服务端 UTC 接收时间，与设备 uptimeMs 分开保存。
    * @param {{retain?: boolean, qos?: number, dup?: boolean}} metadata MQTT 入站标志。
    * @returns {object} outcome 明确区分 accepted、duplicate、conflict、retained 等结果。
    */
   saveValidMessage(topic, message, receivedAt = new Date().toISOString(), metadata = {}) {
-    if (!['telemetry', 'state', 'event'].includes(message.kind)) {
-      throw new TypeError('存储入口只接收 telemetry、state 和 event');
+    if (!['telemetry', 'state', 'event', 'ack'].includes(message.kind) ||
+        (message.kind === 'ack' && (topic !== ACK_TOPIC || message.senderId !== 'B'))) {
+      throw new TypeError('存储入口只接收设备上报或 B 的回执');
     }
     const source = sourceOption({source: message.source});
     if (!message.bootId || !message.senderId || !Number.isSafeInteger(message.seq) || message.seq < 0) {
@@ -186,6 +214,11 @@ export class SqliteStorage {
           received_at, retained, qos, duplicate_flag, metadata_known
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
       `).run(...identity, message.kind, topic, payloadJson, timestamp, Number(packet.retain), packet.qos, Number(packet.dup));
+      if (message.kind === 'ack') {
+        // 回执占用同一序号命名空间，设备摘要仍以遥测、状态和事件为依据。
+        const command = packet.retain ? null : this.commands.applyAck(message, payloadJson, timestamp);
+        return {outcome: packet.retain ? 'retained' : 'accepted', stored: true, freshnessAdvanced: false, command};
+      }
       this.saveHistory(message, payloadJson, timestamp, packet);
       if (packet.retain) return {outcome: 'retained', stored: true, freshnessAdvanced: false};
 
@@ -313,19 +346,33 @@ export class SqliteStorage {
   /** 列出某个节点的启动会话及非 retained 最高序号观测，供本机串口核对。 */
   listObservedSessions(nodeId, options = {}) {
     if (!['A', 'B', 'C'].includes(nodeId)) throw new TypeError('nodeId 必须是 A、B 或 C');
-    const source = sourceOption(options);
     return this.database.prepare(`
-      SELECT session.boot_id AS bootId, session.status, session.highest_seq AS highestSeq,
-             session.first_observed_at AS firstObservedAt, session.last_observed_at AS lastObservedAt,
-             receipt.received_at AS latestLiveReceivedAt
-      FROM boot_sessions AS session
-      LEFT JOIN message_receipts AS receipt
-        ON receipt.source = session.source AND receipt.node_id = session.node_id
-          AND receipt.boot_id = session.boot_id AND receipt.seq = session.highest_seq
-          AND receipt.metadata_known = 1 AND receipt.retained = 0
+      ${sessionSummary}
       WHERE session.source = ? AND session.node_id = ?
       ORDER BY session.first_observed_at, session.boot_id
-    `).all(source, nodeId).map(row => ({source, nodeId, ...row}));
+    `).all(sourceOption(options), nodeId).map(row => ({...row}));
+  }
+
+  listActiveSessions(options = {}) {
+    return this.database.prepare(`
+      ${sessionSummary}
+      WHERE session.source = ? AND session.status = 'active' ORDER BY session.node_id
+    `).all(sourceOption(options));
+  }
+
+  /** 最高序号的原始接收时间决定候选资格，低序号补报和重复投递不能延长窗口。 */
+  listFreshCandidates(options = {}) {
+    const now = utcTimestamp(options.now ?? Date.now());
+    const earliest = utcTimestamp(Date.parse(now) - ONLINE_SESSION_WINDOW_MS);
+    return this.database.prepare(`
+      ${sessionSummary}
+      WHERE session.source = ? AND session.status = 'candidate'
+        AND receipt.canonical_payload IS NOT NULL AND receipt.received_at BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM message_conflicts AS conflict
+                        WHERE conflict.source = session.source AND conflict.node_id = session.node_id
+                          AND conflict.boot_id = session.boot_id)
+      ORDER BY receipt.received_at DESC, session.first_observed_at DESC, session.boot_id
+    `).all(sourceOption(options), earliest, now);
   }
 
   /**
@@ -351,68 +398,86 @@ export class SqliteStorage {
     if (!Number.isSafeInteger(options.expectedSeq) || options.expectedSeq < 0) {
       throw new TypeError('必须提供刚核对的 expectedSeq');
     }
-    const evidence = options.evidence?.trim();
-    const actor = options.actor?.trim();
-    if (!evidence || evidence.length > 1024 || !actor || actor.length > 64) {
-      throw new TypeError('必须提供有界的现场依据 evidence 和操作者 actor；不要填写密码');
-    }
-    const confirmedAt = utcTimestamp(options.confirmedAt ?? new Date().toISOString());
+    const audit = confirmationAudit(options);
+    return this.transaction(() => this.#confirmSession(nodeId, bootId, {
+      source, ...audit, expectedActiveBootId: options.expectedActiveBootId, expectedSeq: options.expectedSeq,
+      maxAgeMs: DEFAULT_OBSERVATION_WINDOW_MS
+    }));
+  }
+
+  /** 在同一事务内选择和确认全部目标节点，任何审计写入失败都会回滚整批。 */
+  confirmOnlineSessions(nodes, options) {
+    const source = 'REAL';
+    const audit = confirmationAudit(options);
     return this.transaction(() => {
-      const active = this.database.prepare(`
-        SELECT boot_id AS bootId FROM boot_sessions WHERE source = ? AND node_id = ? AND status = 'active'
-      `).get(source, nodeId);
-      if ((active?.bootId ?? null) !== options.expectedActiveBootId) {
-        return {outcome: 'active_session_changed', confirmed: false};
-      }
-      const candidate = this.database.prepare(`
-        SELECT status, highest_seq AS seq FROM boot_sessions WHERE source = ? AND node_id = ? AND boot_id = ?
-      `).get(source, nodeId, bootId);
-      if (!candidate || candidate.status !== 'candidate') {
-        return {outcome: candidate?.status === 'active' ? 'already_active' : 'not_candidate', confirmed: false};
-      }
-      if (candidate.seq !== options.expectedSeq) return {outcome: 'candidate_changed', confirmed: false};
-      const receipt = this.database.prepare(`
-        SELECT received_at AS receivedAt FROM message_receipts
-        WHERE source = ? AND node_id = ? AND boot_id = ? AND seq = ?
-          AND retained = 0 AND metadata_known = 1 AND canonical_payload IS NOT NULL
-      `).get(source, nodeId, bootId, candidate.seq);
-      const ageMs = receipt ? Date.parse(confirmedAt) - Date.parse(receipt.receivedAt) : NaN;
-      if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > DEFAULT_OBSERVATION_WINDOW_MS) {
-        return {outcome: 'candidate_not_recent', confirmed: false};
-      }
-      if (this.database.prepare(`
-        SELECT 1 FROM message_conflicts WHERE source = ? AND node_id = ? AND boot_id = ? LIMIT 1
-      `).get(source, nodeId, bootId)) return {outcome: 'identity_conflict', confirmed: false};
-      const retiredBoots = this.database.prepare(`
-        SELECT boot_id AS bootId, status FROM boot_sessions WHERE source = ? AND node_id = ?
-          AND status IN ('active', 'candidate') AND boot_id != ?
-      `).all(source, nodeId, bootId);
-      this.database.prepare(`
-        UPDATE boot_sessions SET status = 'retired', retired_at = ?
-        WHERE source = ? AND node_id = ? AND status IN ('active', 'candidate') AND boot_id != ?
-      `).run(confirmedAt, source, nodeId, bootId);
-      this.database.prepare(`
-        UPDATE boot_sessions SET status = 'active' WHERE source = ? AND node_id = ? AND boot_id = ?
-      `).run(source, nodeId, bootId);
-      // 使用原消息接收时间，而不是操作时间；操作者确认本身不能制造“新鲜消息”。
-      this.database.prepare(`
-        UPDATE devices SET last_boot_id = ?, last_seq = ?, last_seen_at = ?,
-          online_status = 'seen', updated_at = ? WHERE source = ? AND node_id = ?
-      `).run(bootId, candidate.seq, receipt.receivedAt, confirmedAt, source, nodeId);
-      const audit = this.database.prepare(`
-        INSERT INTO session_confirmations (
-          source, node_id, previous_boot_id, selected_boot_id, observed_seq,
-          observed_received_at, confirmed_at, actor, evidence, retired_boots_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(source, nodeId, active?.bootId ?? null, bootId, candidate.seq,
-        receipt.receivedAt, confirmedAt, actor, evidence, JSON.stringify(retiredBoots));
-      return {
-        outcome: 'confirmed', confirmed: true, source, nodeId, bootId,
-        auditId: Number(audit.lastInsertRowid), observedSeq: candidate.seq,
-        observedReceivedAt: receipt.receivedAt, retiredBoots,
-        safetyConfirmed: false, timeTrusted: false
-      };
+      const fresh = this.listFreshCandidates({source, now: audit.confirmedAt});
+      const active = this.listActiveSessions({source});
+      return nodes.map(nodeId => {
+        const candidate = fresh.find(session => session.nodeId === nodeId);
+        if (!candidate) return {nodeId, outcome: 'no_fresh_candidate', confirmed: false};
+        return {nodeId, ...this.#confirmSession(nodeId, candidate.bootId, {
+          source, ...audit, expectedActiveBootId: active.find(session => session.nodeId === nodeId)?.bootId ?? null,
+          expectedSeq: candidate.highestSeq, maxAgeMs: ONLINE_SESSION_WINDOW_MS
+        })};
+      });
     });
+  }
+
+  #confirmSession(nodeId, bootId, {source, expectedActiveBootId, expectedSeq, maxAgeMs, confirmedAt, actor, evidence}) {
+    const active = this.database.prepare(`
+      SELECT boot_id AS bootId FROM boot_sessions WHERE source = ? AND node_id = ? AND status = 'active'
+    `).get(source, nodeId);
+    if ((active?.bootId ?? null) !== expectedActiveBootId) {
+      return {outcome: 'active_session_changed', confirmed: false};
+    }
+    const candidate = this.database.prepare(`
+      SELECT status, highest_seq AS seq FROM boot_sessions WHERE source = ? AND node_id = ? AND boot_id = ?
+    `).get(source, nodeId, bootId);
+    if (!candidate || candidate.status !== 'candidate') {
+      return {outcome: candidate?.status === 'active' ? 'already_active' : 'not_candidate', confirmed: false};
+    }
+    if (candidate.seq !== expectedSeq) return {outcome: 'candidate_changed', confirmed: false};
+    const receipt = this.database.prepare(`
+      SELECT received_at AS receivedAt FROM message_receipts
+      WHERE source = ? AND node_id = ? AND boot_id = ? AND seq = ?
+        AND retained = 0 AND metadata_known = 1 AND canonical_payload IS NOT NULL
+    `).get(source, nodeId, bootId, candidate.seq);
+    const ageMs = receipt ? Date.parse(confirmedAt) - Date.parse(receipt.receivedAt) : NaN;
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxAgeMs) {
+      return {outcome: 'candidate_not_recent', confirmed: false};
+    }
+    if (this.database.prepare(`
+      SELECT 1 FROM message_conflicts WHERE source = ? AND node_id = ? AND boot_id = ? LIMIT 1
+    `).get(source, nodeId, bootId)) return {outcome: 'identity_conflict', confirmed: false};
+    const retiredBoots = this.database.prepare(`
+      SELECT boot_id AS bootId, status FROM boot_sessions WHERE source = ? AND node_id = ?
+        AND status IN ('active', 'candidate') AND boot_id != ?
+    `).all(source, nodeId, bootId);
+    this.database.prepare(`
+      UPDATE boot_sessions SET status = 'retired', retired_at = ?
+      WHERE source = ? AND node_id = ? AND status IN ('active', 'candidate') AND boot_id != ?
+    `).run(confirmedAt, source, nodeId, bootId);
+    this.database.prepare(`
+      UPDATE boot_sessions SET status = 'active' WHERE source = ? AND node_id = ? AND boot_id = ?
+    `).run(source, nodeId, bootId);
+    // 摘要保留原报文接收时间。确认之后的新状态仍须超过确认序号。
+    this.database.prepare(`
+      UPDATE devices SET last_boot_id = ?, last_seq = ?, last_seen_at = ?,
+        online_status = 'seen', updated_at = ? WHERE source = ? AND node_id = ?
+    `).run(bootId, candidate.seq, receipt.receivedAt, confirmedAt, source, nodeId);
+    const audit = this.database.prepare(`
+      INSERT INTO session_confirmations (
+        source, node_id, previous_boot_id, selected_boot_id, observed_seq,
+        observed_received_at, confirmed_at, actor, evidence, retired_boots_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(source, nodeId, active?.bootId ?? null, bootId, candidate.seq,
+      receipt.receivedAt, confirmedAt, actor, evidence, JSON.stringify(retiredBoots));
+    return {
+      outcome: 'confirmed', confirmed: true, source, nodeId, bootId,
+      auditId: Number(audit.lastInsertRowid), observedSeq: candidate.seq,
+      observedReceivedAt: receipt.receivedAt, retiredBoots,
+      safetyConfirmed: false, timeTrusted: false
+    };
   }
 
   /** 非法报文单独保存，不接触 receipt、会话、设备摘要或业务表。 */

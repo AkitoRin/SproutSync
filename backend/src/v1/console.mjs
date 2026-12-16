@@ -1,6 +1,7 @@
 import {careAnalytics, careDateWindow} from './analytics.mjs';
 import {profileSnapshot} from './care-profile.mjs';
 import {hasStateFault} from './care-rules.mjs';
+import {candidateFields} from './device-sessions.mjs';
 import {RequestError} from './request-error.mjs';
 
 const LEVEL_ORDER = {danger: 0, warning: 1, info: 2};
@@ -11,6 +12,7 @@ function orderedObservations(telemetry, state) {
 
 function currentDevices(repository, options) {
   const telemetry = repository.getLatestTelemetry(options);
+  const fresh = repository.listFreshCandidates(options);
   return Object.fromEntries(['A', 'B', 'C'].map(node => {
     const latestTelemetry = telemetry[node] ?? null;
     const state = node === 'A' ? null : repository.getCurrentState(node, options);
@@ -21,6 +23,7 @@ function currentDevices(repository, options) {
       ...(node === 'A' ? {} : {currentState}),
       ...(node === 'C' ? {potTilt: repository.getPotTiltState(options)} : {}),
       observedFresh: Boolean(latestTelemetry?.observedFresh || currentState?.observedFresh),
+      ...candidateFields(fresh.find(candidate => candidate.nodeId === node)),
       quality: {...older?.quality, ...newest?.quality}
     }];
   }));

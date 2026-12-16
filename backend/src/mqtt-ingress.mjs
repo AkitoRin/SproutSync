@@ -1,13 +1,13 @@
 /**
- * MQTT 入站适配器：连接 Broker，只订阅 telemetry/state/event 三类设备主题，
+ * MQTT 适配器：连接 Broker，订阅 telemetry/state/event 和 B 的 ACK，
  * 对每条消息做大小、UTF-8、JSON、Topic 和 Schema 校验，附带 retain/qos/dup
  * 报文元数据与服务端 UTC 接收时间后交给回调处理。
  * 订阅以 SUBACK 实际授权为准，QoS 降级视为未就绪。
- * 边界：只收不发——不发布任何消息，不订阅 command/B，也不知道消息如何入库。
+ * 发布 B 的命令前校验契约。消息入库与命令业务由调用方处理。
  */
 import mqtt from 'mqtt';
 import {TextDecoder} from 'node:util';
-import {INBOUND_SUBSCRIPTIONS} from './config.mjs';
+import {ACK_TOPIC, COMMAND_TOPIC, INBOUND_SUBSCRIPTIONS} from './config.mjs';
 import {validateMessage} from '@sproutsync/contract/mqtt-v1/validate.mjs';
 
 const MAX_PAYLOAD_BYTES = 8192;
@@ -32,7 +32,7 @@ export function validateIncomingPayload(topic, payload) {
   } catch {
     return {ok: false, topic, payloadText, errors: ['invalid UTF-8 or JSON']};
   }
-  if (!/^sproutsync\/v1\/(telemetry|state|event)\/[ABC]$/.test(topic)) {
+  if (topic !== ACK_TOPIC && !/^sproutsync\/v1\/(telemetry|state|event)\/[ABC]$/.test(topic)) {
     return {ok: false, topic, payloadText, message, errors: ['Topic is outside the device ingress scope']};
   }
   const result = validateMessage(topic, message);
@@ -40,7 +40,7 @@ export function validateIncomingPayload(topic, payload) {
 }
 
 /**
- * 创建只接收设备消息的 MQTT 3.1.1 客户端。
+ * 创建设备上报与命令使用的 MQTT 3.1.1 客户端。
  * 连接与订阅成功分别记录；保留 retain/qos/dup 和服务器 UTC 接收时间给存储层。
  */
 export function createMqttIngress({
@@ -72,7 +72,7 @@ export function createMqttIngress({
         return;
       }
       status.subscriptionsReady = true;
-      logger.log('[SproutSync][SERVER][MQTT] telemetry=0 state=1 event=1 订阅确认');
+      logger.log('[SproutSync][SERVER][MQTT] telemetry=0 state=1 event=1 ack/B=1 订阅确认');
     });
   });
   client.on('message', (topic, payload, packet = {}) => {
@@ -100,6 +100,17 @@ export function createMqttIngress({
   });
   return {
     client, status,
+    publishCommand(commandEnvelope) {
+      const result = validateMessage(COMMAND_TOPIC, commandEnvelope);
+      if (!result.ok) throw new TypeError(`Invalid command/B envelope: ${result.errors.join(', ')}`);
+      if (!status.connected) {
+        throw Object.assign(new Error('MQTT_NOT_CONNECTED'), {statusCode: 503, code: 'MQTT_NOT_CONNECTED'});
+      }
+      return new Promise((resolve, reject) => {
+        client.publish(COMMAND_TOPIC, JSON.stringify(commandEnvelope), {qos: 1, retain: false},
+          error => error ? reject(error) : resolve());
+      });
+    },
     close: () => new Promise(resolve => client.end(true, {}, resolve))
   };
 }
