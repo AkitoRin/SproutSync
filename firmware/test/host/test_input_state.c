@@ -316,6 +316,47 @@ static void TestTickFrequencyWrapFutureAndBacklog(uint32_t frequency)
     CHECK(!state.nodes[0][0].seen);
 }
 
+static void TestSoilTrackIndependentFromLux(void)
+{
+    SproutSyncInputState state;
+    SproutSyncInputMessage a = Message(SPROUTSYNC_INPUT_A_TELEMETRY, SPROUTSYNC_INPUT_REAL, "a-soil", 1);
+    SproutSyncInputStateInit(&state);
+
+    /* calibrating 土壤不得影响 lux 的 field_observed，也不授予 soil_observed。 */
+    a.soil_quality_present = 1;
+    a.soil_calibrating = 1;
+    a.soil_raw_present = 1;
+    a.soil_raw_valid = 1;
+    a.soil_raw = 1420U;
+    a.soil_pct_present = 1;
+    a.soil_pct_valid = 0;
+    CHECK(Apply(&state, &a, 101U, 100U) == SPROUTSYNC_INPUT_ACCEPTED);
+    CHECK(state.nodes[0][0].field_observed && state.nodes[0][0].lux == 123.5);
+    CHECK(!state.nodes[0][0].soil_observed && state.nodes[0][0].soil_calibrating);
+    CHECK(state.nodes[0][0].soil_raw_valid && state.nodes[0][0].soil_raw == 1420U);
+
+    /* 标定完成后 soil_observed 变 1，并保存百分比。 */
+    a.seq = 2;
+    a.uptime_ms = 2000;
+    a.soil_calibrating = 0;
+    a.soil_quality_ok = 1;
+    a.soil_raw = 1200U;
+    a.soil_pct_valid = 1;
+    a.soil_moisture_pct = 55.5;
+    CHECK(Apply(&state, &a, 102U, 200U) == SPROUTSYNC_INPUT_ACCEPTED);
+    CHECK(state.nodes[0][0].soil_observed && !state.nodes[0][0].soil_calibrating);
+    CHECK(state.nodes[0][0].soil_moisture_pct == 55.5 && state.nodes[0][0].soil_raw == 1200U);
+
+    /* 土壤传感器失效只撤销 soil_observed，不撤销有效光照。 */
+    a.seq = 3;
+    a.uptime_ms = 3000;
+    a.soil_quality_ok = 0;
+    a.soil_raw_valid = 0;
+    a.soil_pct_valid = 0;
+    CHECK(Apply(&state, &a, 103U, 300U) == SPROUTSYNC_INPUT_ACCEPTED);
+    CHECK(state.nodes[0][0].field_observed && !state.nodes[0][0].soil_observed);
+}
+
 int main(void)
 {
     TestIndependentIdentities();
@@ -328,6 +369,7 @@ int main(void)
     TestCandidatesAndIdentityCollisionsLatch();
     TestTickFrequencyWrapFutureAndBacklog(100U);
     TestTickFrequencyWrapFutureAndBacklog(1000U);
+    TestSoilTrackIndependentFromLux();
     if (failures != 0U) {
         printf("FAIL input state: %u checks failed\n", failures);
         return 1;

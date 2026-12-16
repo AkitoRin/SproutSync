@@ -106,6 +106,16 @@ static void TestCAngleObservation(void)
     char payload[] = "abc";
     Reset();
     assert(SproutSyncInputsStart() == 0);
+    parsed.kind = SPROUTSYNC_INPUT_A_TELEMETRY;
+    parsed.soil_quality_present = parsed.soil_calibrating = 1;
+    parsed.soil_raw_present = parsed.soil_raw_valid = 1;
+    parsed.soil_raw = 1420U;
+    assert(Enqueue(payload) == 0);
+    Drain();
+    assert(strstr(last_log, "soil=calibrating raw=1420 observed=0 controlAllowed=0") != NULL);
+    SproutSyncInputObservation *soil = &input_state.nodes[SPROUTSYNC_INPUT_SIM][SPROUTSYNC_INPUT_A_SLOT];
+    assert(soil->soil_calibrating && soil->soil_raw_valid && soil->soil_raw == 1420U);
+
     expected_topic = "sproutsync/v1/state/C";
     parsed.kind = SPROUTSYNC_INPUT_C_STATE;
     strcpy(parsed.boot_id, "sim-c-one");
@@ -140,6 +150,7 @@ static void TestCAngleObservation(void)
     Drain();
     assert(strstr(last_log, "pitchDeg=null rollDeg=null controlAllowed=0") != NULL);
     assert(cover->field_observed && cover->cover_state == SPROUTSYNC_COVER_CLOSED && cover->highest_seq == 2);
+    assert(soil->soil_calibrating && soil->soil_raw_valid && soil->soil_raw == 1420U);
 }
 
 int main(void)

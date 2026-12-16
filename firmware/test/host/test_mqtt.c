@@ -27,8 +27,8 @@ static int subscribe_count;
 static int subscribe_failure_index = -1;
 static int subscribe_failure_rc;
 static enum QoS subscribe_failure_grant;
-static enum QoS requested_qos[4];
-static const char *requested_topics[4];
+static enum QoS requested_qos[5];
+static const char *requested_topics[5];
 static messageHandler registered_handler;
 static int disconnect_count;
 static int network_disconnect_count;
@@ -41,6 +41,38 @@ int SproutSyncBh1750Read(float *lux)
     if (lux != NULL) *lux = 12.5f;
     return 0;
 }
+#if defined(SPROUTSYNC_NODE_PROFILE_A)
+int SproutSyncSoilAdcInit(void) { return 0; }
+SproutSyncSoilStatus SproutSyncSoilAdcRead(SproutSyncSoilSample *sample)
+{
+    if (sample != NULL) {
+        memset(sample, 0, sizeof(*sample));
+        sample->status = SPROUTSYNC_SOIL_CALIBRATING;
+        sample->raw = 1420U;
+    }
+    return SPROUTSYNC_SOIL_CALIBRATING;
+}
+const char *SproutSyncSoilQualityName(SproutSyncSoilStatus status)
+{
+    return status == SPROUTSYNC_SOIL_OK ? "ok" :
+        status == SPROUTSYNC_SOIL_CALIBRATING ? "calibrating" :
+        status == SPROUTSYNC_SOIL_NOT_INSTALLED ? "not_installed" : "invalid";
+}
+int SproutSyncSht30Init(void) { return 0; }
+SproutSyncAirStatus SproutSyncSht30Read(SproutSyncAirSample *sample)
+{
+    if (sample != NULL) {
+        memset(sample, 0, sizeof(*sample));
+        sample->status = SPROUTSYNC_AIR_NOT_INSTALLED;
+    }
+    return SPROUTSYNC_AIR_NOT_INSTALLED;
+}
+const char *SproutSyncAirQualityName(SproutSyncAirStatus status)
+{
+    return status == SPROUTSYNC_AIR_OK ? "ok" :
+        status == SPROUTSYNC_AIR_NOT_INSTALLED ? "not_installed" : "invalid";
+}
+#endif
 
 #if defined(SPROUTSYNC_NODE_PROFILE_B)
 /* 替身只验证回调转发边界；生产队列的并发与深拷贝由队列专项测试验证。 */
@@ -132,6 +164,8 @@ cJSON *cJSON_AddStringToObject(cJSON *object, const char *name, const char *valu
 {(void)object; (void)name; (void)value; assert(!"Unexpected JSON encoding call"); return NULL;}
 cJSON *cJSON_AddNullToObject(cJSON *object, const char *name)
 {(void)object; (void)name; assert(!"Unexpected JSON encoding call"); return NULL;}
+cJSON *cJSON_AddObjectToObject(cJSON *object, const char *name)
+{(void)object; (void)name; assert(!"Unexpected JSON encoding call"); return NULL;}
 int cJSON_AddItemToObject(cJSON *object, const char *name, cJSON *item)
 {(void)object; (void)name; (void)item; assert(!"Unexpected JSON encoding call"); return 0;}
 char *cJSON_PrintUnformatted(const cJSON *object)
@@ -150,25 +184,34 @@ int MQTTPublish(MQTTClient *client, const char *topic, MQTTMessage *message)
 static void TestPublishBoundary(void)
 {
     SproutSyncMqtt mqtt = {0};
+    int expected_publishes = 2;
     char oversized[770];
     memset(oversized, 'X', sizeof(oversized)); oversized[769] = '\0';
     mqtt.connected = 1;
     allow_publish = 1;
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == 0);
     assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/state/" SPROUTSYNC_NODE_ID, QOS1, "{}") == 0);
-    assert(publish_count == 2);
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/ack/B", QOS1, "{}") == 0);
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/ack/B", QOS0, "{}") == -1);
+    ++expected_publishes;
+#else
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/ack/A", QOS1, "{}") == -1);
+    assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/ack/B", QOS1, "{}") == -1);
+#endif
+    assert(publish_count == expected_publishes);
     assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/command/B", QOS1, "{}") == -1);
     assert(SproutSyncMqttPublishPayload(&mqtt, "sproutsync/v1/state/C", QOS1, "{}") == -1);
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS1, "{}") == -1);
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS2, "{}") == -1);
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, oversized) == -1);
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "") == -1);
-    assert(publish_count == 2);
+    assert(publish_count == expected_publishes);
     publish_rc = -7;
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == -7);
     mqtt.connected = 0;
     assert(SproutSyncMqttPublishPayload(&mqtt, SPROUTSYNC_TELEMETRY_TOPIC, QOS0, "{}") == -1);
-    assert(publish_count == 3);
+    assert(publish_count == expected_publishes + 1);
     allow_publish = 0;
 }
 
@@ -187,13 +230,14 @@ static void TestSuback(void)
     ResetSubscriptions();
     assert(SproutSyncMqttSubscribeInputs(NULL) == -1);
     assert(SproutSyncMqttSubscribeInputs(&mqtt) == 0);
-    assert(subscribe_count == 4 && registered_handler != NULL);
+    assert(subscribe_count == 5 && registered_handler != NULL);
     assert(requested_qos[0] == QOS0 && requested_qos[1] == QOS1 &&
-        requested_qos[2] == QOS1 && requested_qos[3] == QOS0);
+        requested_qos[2] == QOS1 && requested_qos[3] == QOS0 && requested_qos[4] == QOS1);
     assert(strcmp(requested_topics[0], "sproutsync/v1/telemetry/A") == 0);
     assert(strcmp(requested_topics[1], "sproutsync/v1/state/C") == 0);
     assert(strcmp(requested_topics[2], "sproutsync/v1/event/C") == 0);
     assert(strcmp(requested_topics[3], "sproutsync/v1/telemetry/C") == 0);
+    assert(strcmp(requested_topics[4], "sproutsync/v1/command/B") == 0);
 
     /* SDK 的 rc=0 不能覆盖 SUBACK 拒绝、降级或越界授权。 */
     const enum QoS grants[] = {SUBFAIL, QOS0, QOS2};

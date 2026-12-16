@@ -49,12 +49,25 @@ typedef struct SproutSyncInputMessage {
     int lux_quality_present;
     int lux_quality_ok;
     double lux;
+    /** A 土壤原始值与标定百分比分开标识；calibrating 时仅 raw 有效，pct 不授予浇水观测。 */
+    int soil_raw_present;
+    int soil_raw_valid;
+    uint64_t soil_raw;
+    int soil_pct_present;
+    int soil_pct_valid;
+    double soil_moisture_pct;
+    int soil_quality_present;
+    int soil_quality_ok;
+    int soil_calibrating;
     /** 没有 coverState 的合法 C 消息不得覆盖已有维护状态。 */
     int cover_present;
     int imu_quality_present;
     /** 仅明确出现 quality.imu=ok 时为真，不由 coverState 推断。 */
     int imu_valid;
     SproutSyncCoverState cover_state;
+    /* Only a calibrated C state heartbeat may grant watering. */
+    int pot_upright;
+    int pot_tipped;
     /** 倾角各自有效，要求对应数值存在且 quality.imu=ok。单位为度。 */
     int pitch_valid;
     int roll_valid;

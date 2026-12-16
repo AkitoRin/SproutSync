@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "sproutsync_input_json.h"
 #include "sproutsync_input_protocol.h"
 
 #define INPUT_SAFE_INTEGER_MAX 9007199254740991.0
@@ -227,7 +228,7 @@ static int IsOneOf(const cJSON *item, const char *const *values, size_t count)
     return 0;
 }
 
-static int HasOnlyFields(const cJSON *object, const char *const *names, size_t count)
+int SproutSyncInputJsonOnlyFields(const cJSON *object, const char *const *names, size_t count)
 {
     const cJSON *child;
     if (!cJSON_IsObject(object) || object->child == NULL) return 0;
@@ -244,7 +245,7 @@ static int IsFiniteNumber(const cJSON *item)
     return cJSON_IsNumber(item) && item->valuedouble >= -DBL_MAX && item->valuedouble <= DBL_MAX;
 }
 
-static int IsSafeInteger(const cJSON *item)
+int SproutSyncInputJsonSafeInteger(const cJSON *item)
 {
     double value;
     if (!IsFiniteNumber(item)) return 0;
@@ -252,7 +253,7 @@ static int IsSafeInteger(const cJSON *item)
     return value >= 0.0 && value <= INPUT_SAFE_INTEGER_MAX && (double)(uint64_t)value == value;
 }
 
-static int CopyNonblank(char *target, size_t capacity, const cJSON *item)
+int SproutSyncInputJsonCopyNonblank(char *target, size_t capacity, const cJSON *item)
 {
     size_t length;
     if (!cJSON_IsString(item) || !HasNonblankText(item->valuestring)) return 0;
@@ -260,6 +261,24 @@ static int CopyNonblank(char *target, size_t capacity, const cJSON *item)
     if (length >= capacity) return 0;
     (void)memcpy(target, item->valuestring, length + 1U);
     return 1;
+}
+
+cJSON *SproutSyncInputJsonParse(const char *payload, size_t length)
+{
+    char json[SPROUTSYNC_INPUT_PAYLOAD_MAX + 1U];
+    const char *parse_end = NULL;
+    cJSON *root;
+
+    if (payload == NULL || length == 0U || length > SPROUTSYNC_INPUT_PAYLOAD_MAX ||
+        memchr(payload, '\0', length) != NULL || !CheckJsonLexemes(payload, length)) return NULL;
+    (void)memcpy(json, payload, length);
+    json[length] = '\0';
+    root = cJSON_ParseWithLengthOpts(json, length + 1U, &parse_end, 1);
+    if (root != NULL && (parse_end != json + length || !HasUniqueKeys(root))) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
 }
 
 /** quality 的键允许扩展，但键不能全空白，值只能使用契约枚举。 */
@@ -294,7 +313,7 @@ static int ReadTelemetry(const cJSON *data, const cJSON *quality, SproutSyncInpu
         "humidityPct", "feedbackLux", "pitchDeg", "rollDeg"};
     static const char *const quality_names[] = {"lux", "soil", "soil", "air", "air", "feedbackLux", "imu", "imu"};
     int environment_present = 0;
-    if (quality == NULL || !HasOnlyFields(data, names, sizeof(names) / sizeof(names[0]))) return 0;
+    if (quality == NULL || !SproutSyncInputJsonOnlyFields(data, names, sizeof(names) / sizeof(names[0]))) return 0;
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         const cJSON *item = Field(data, names[i]);
         if (item == NULL) continue;
@@ -303,7 +322,7 @@ static int ReadTelemetry(const cJSON *data, const cJSON *quality, SproutSyncInpu
             if (Field(quality, quality_names[i]) == NULL) return 0;
         } else {
             if (!IsFiniteNumber(item)) return 0;
-            if (i == 1U && !IsSafeInteger(item)) return 0;
+            if (i == 1U && !SproutSyncInputJsonSafeInteger(item)) return 0;
             if ((i == 0U || i == 2U || i == 4U || i == 5U) && item->valuedouble < 0.0) return 0;
             if ((i == 2U || i == 4U) && item->valuedouble > 100.0) return 0;
         }
@@ -311,6 +330,16 @@ static int ReadTelemetry(const cJSON *data, const cJSON *quality, SproutSyncInpu
             message->lux_present = 1;
             if (IsFiniteNumber(item)) message->lux = item->valuedouble;
             message->lux_valid = IsFiniteNumber(item) && message->lux_quality_ok;
+        } else if (i == 1U) {
+            message->soil_raw_present = 1;
+            if (SproutSyncInputJsonSafeInteger(item)) {
+                message->soil_raw = (uint64_t)item->valuedouble;
+                message->soil_raw_valid = message->soil_quality_ok || message->soil_calibrating;
+            }
+        } else if (i == 2U) {
+            message->soil_pct_present = 1;
+            if (IsFiniteNumber(item)) message->soil_moisture_pct = item->valuedouble;
+            message->soil_pct_valid = IsFiniteNumber(item) && message->soil_quality_ok;
         }
     }
     if (message->kind == SPROUTSYNC_INPUT_A_TELEMETRY) return environment_present;
@@ -330,7 +359,7 @@ static int ReadState(const cJSON *data, const cJSON *quality, SproutSyncInputMes
     static const char *const safety_values[] = {"INIT", "NORMAL", "MAINT", "FAULT"};
     static const char *const pump_values[] = {"IDLE", "RUNNING", "COOLDOWN"};
     const cJSON *item;
-    if (!HasOnlyFields(data, names, sizeof(names) / sizeof(names[0])) || !ReadCover(data, message)) return 0;
+    if (!SproutSyncInputJsonOnlyFields(data, names, sizeof(names) / sizeof(names[0])) || !ReadCover(data, message)) return 0;
     if (message->cover_present && quality == NULL) return 0;
     item = Field(data, "safetyMode");
     if (item != NULL && !IsOneOf(item, safety_values, sizeof(safety_values) / sizeof(safety_values[0]))) return 0;
@@ -339,6 +368,10 @@ static int ReadState(const cJSON *data, const cJSON *quality, SproutSyncInputMes
     item = Field(data, "lightOn");
     if (item != NULL && !cJSON_IsBool(item)) return 0;
     item = Field(data, "faultCode");
+    message->pot_tipped = IsText(item, "POT_TIPPED");
+    message->pot_upright = message->imu_valid && IsText(Field(quality, "potTilt"), "ok") &&
+        IsText(Field(data, "safetyMode"), "NORMAL") && IsText(item, "NONE") &&
+        message->cover_present && message->cover_state != SPROUTSYNC_COVER_OPEN;
     return item == NULL || (cJSON_IsString(item) && HasNonblankText(item->valuestring));
 }
 
@@ -348,8 +381,8 @@ static int ReadEvent(const cJSON *data, const cJSON *quality, SproutSyncInputMes
     const cJSON *pitch = Field(data, "pitchDeg");
     const cJSON *roll = Field(data, "rollDeg");
     const cJSON *fault = Field(data, "faultCode");
-    if (!HasOnlyFields(data, names, sizeof(names) / sizeof(names[0])) ||
-        !CopyNonblank(message->event_code, sizeof(message->event_code), Field(data, "eventCode")) ||
+    if (!SproutSyncInputJsonOnlyFields(data, names, sizeof(names) / sizeof(names[0])) ||
+        !SproutSyncInputJsonCopyNonblank(message->event_code, sizeof(message->event_code), Field(data, "eventCode")) ||
         !ReadCover(data, message)) return 0;
     if ((message->cover_present || pitch != NULL || roll != NULL) && quality == NULL) return 0;
     if ((pitch != NULL && !IsFiniteNumber(pitch)) || (roll != NULL && !IsFiniteNumber(roll))) return 0;
@@ -361,11 +394,9 @@ int SproutSyncInputParse(const char *topic, const char *payload,
 {
     static const char *const envelope_names[] = {"schemaVersion", "kind", "senderId", "data",
         "bootId", "seq", "uptimeMs", "source", "quality"};
-    char json[SPROUTSYNC_INPUT_PAYLOAD_MAX + 1U];
     SproutSyncInputMessage candidate = {0};
     const char *kind;
     const char *sender;
-    const char *parse_end = NULL;
     const cJSON *data;
     const cJSON *quality;
     const cJSON *seq;
@@ -390,18 +421,14 @@ int SproutSyncInputParse(const char *topic, const char *payload,
     } else {
         return -1;
     }
-    if (memchr(payload, '\0', payload_length) != NULL || !CheckJsonLexemes(payload, payload_length)) return -1;
-    (void)memcpy(json, payload, payload_length);
-    json[payload_length] = '\0';
-    root = cJSON_ParseWithLengthOpts(json, payload_length + 1U, &parse_end, 1);
+    root = SproutSyncInputJsonParse(payload, payload_length);
     if (root == NULL) return -1;
-    if (parse_end != json + payload_length || !HasUniqueKeys(root) ||
-        !HasOnlyFields(root, envelope_names, sizeof(envelope_names) / sizeof(envelope_names[0]))) goto cleanup;
+    if (!SproutSyncInputJsonOnlyFields(root, envelope_names, sizeof(envelope_names) / sizeof(envelope_names[0]))) goto cleanup;
     if (!IsFiniteNumber(Field(root, "schemaVersion")) || Field(root, "schemaVersion")->valuedouble != 1.0 ||
         !IsText(Field(root, "kind"), kind) || !IsText(Field(root, "senderId"), sender) ||
-        !CopyNonblank(candidate.boot_id, sizeof(candidate.boot_id), Field(root, "bootId"))) goto cleanup;
+        !SproutSyncInputJsonCopyNonblank(candidate.boot_id, sizeof(candidate.boot_id), Field(root, "bootId"))) goto cleanup;
     seq = Field(root, "seq"); uptime = Field(root, "uptimeMs");
-    if (!IsSafeInteger(seq) || !IsSafeInteger(uptime)) goto cleanup;
+    if (!SproutSyncInputJsonSafeInteger(seq) || !SproutSyncInputJsonSafeInteger(uptime)) goto cleanup;
     candidate.seq = (uint64_t)seq->valuedouble;
     candidate.uptime_ms = (uint64_t)uptime->valuedouble;
     if (IsText(Field(root, "source"), "REAL")) candidate.source = SPROUTSYNC_INPUT_REAL;
@@ -411,6 +438,9 @@ int SproutSyncInputParse(const char *topic, const char *payload,
     if (!cJSON_IsObject(data) || data->child == NULL || !CheckQuality(quality)) goto cleanup;
     candidate.lux_quality_present = Field(quality, "lux") != NULL;
     candidate.lux_quality_ok = IsText(Field(quality, "lux"), "ok");
+    candidate.soil_quality_present = Field(quality, "soil") != NULL;
+    candidate.soil_quality_ok = IsText(Field(quality, "soil"), "ok");
+    candidate.soil_calibrating = IsText(Field(quality, "soil"), "calibrating");
     candidate.imu_quality_present = Field(quality, "imu") != NULL;
     candidate.imu_valid = IsText(Field(quality, "imu"), "ok");
     if (candidate.kind == SPROUTSYNC_INPUT_A_TELEMETRY || candidate.kind == SPROUTSYNC_INPUT_C_TELEMETRY) {

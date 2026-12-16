@@ -1,0 +1,11 @@
+/** Copy as sproutsync_private_config_c_tilt.h. Record the mounted upright pose first. */
+#ifndef SPROUTSYNC_PRIVATE_CONFIG_C_TILT_H
+#define SPROUTSYNC_PRIVATE_CONFIG_C_TILT_H
+
+#define SPROUTSYNC_POT_TILT_ENABLED 0
+/* Replace this flat test vector with the unit gravity vector of the installed C board. */
+#define SPROUTSYNC_POT_UPRIGHT_X 0.0
+#define SPROUTSYNC_POT_UPRIGHT_Y 0.0
+#define SPROUTSYNC_POT_UPRIGHT_Z 1.0
+
+#endif

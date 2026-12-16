@@ -102,14 +102,14 @@ static void TestAllocationFailures(void)
     for (int state = 0; state <= 1; ++state) {
         for (int valid = 0; valid <= 1; ++valid) {
             allocations = 0; failure_at = SIZE_MAX;
-            char *payload = EncodeMessage(state, "boot-c-test", 1, 1000, valid, &sample);
+            char *payload = EncodeMessage(state, "boot-c-test", 1, 1000, valid, &sample, NULL);
             assert(payload != NULL);
             size_t total = allocations;
             cJSON_free(payload);
             assert(live_allocations == 0U);
             for (size_t i = 0; i < total; ++i) {
                 allocations = 0; failure_at = i;
-                payload = EncodeMessage(state, "boot-c-test", 1, 1000, valid, &sample);
+                payload = EncodeMessage(state, "boot-c-test", 1, 1000, valid, &sample, NULL);
                 assert(payload == NULL && live_allocations == 0U);
             }
         }

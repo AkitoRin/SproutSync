@@ -1,6 +1,6 @@
 /**
  * 离线对照生产 C 解析器与 Node/Ajv 契约。子进程使用真实 SDK cJSON，
- * 所有测试 payload 写入指定的 __AGENT 子目录，不联网、不发布 MQTT。
+ * 测试 payload 写入 firmware/artifacts 或旧版 __AGENT 输出目录。
  */
 import assert from 'node:assert/strict';
 import {mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
@@ -13,16 +13,18 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const options = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {
   const option = process.argv[i];
-  if (!['--executable', '--output-directory'].includes(option) || !process.argv[i + 1]) {
-    throw new Error('用法: node input-protocol-cases.mjs --executable <exe> --output-directory <__AGENT 子目录>');
+  if (!['--executable', '--output-directory', '--prepare', '--results'].includes(option) || !process.argv[i + 1]) {
+    throw new Error('用法: node input-protocol-cases.mjs --executable <exe> --output-directory <测试产物目录>');
   }
   options.set(option, process.argv[i + 1]);
 }
 const executable = resolve(options.get('--executable') ?? join(projectRoot, '__AGENT/scratch/firmware-host-tests/input-protocol.exe'));
 const outputDirectory = resolve(options.get('--output-directory') ?? join(projectRoot, '__AGENT/scratch/firmware-host-tests'));
-const localAgentRoot = join(projectRoot, '__AGENT');
-const outputRelative = relative(localAgentRoot, outputDirectory);
-if (outputRelative.startsWith('..') || isAbsolute(outputRelative)) throw new Error('测试输出只能放入项目 __AGENT 内。');
+const allowedRoots = ['firmware/artifacts', '__AGENT'].map(dir => join(projectRoot, dir));
+if (!allowedRoots.some(root => {
+  const outputRelative = relative(root, outputDirectory);
+  return !outputRelative.startsWith('..') && !isAbsolute(outputRelative);
+})) throw new Error('测试输出目录应位于 firmware/artifacts 或 __AGENT 内。');
 const payloadDirectory = join(outputDirectory, 'input-protocol-cases');
 mkdirSync(payloadDirectory, {recursive: true});
 
@@ -47,6 +49,14 @@ for (const name of readdirSync(fixtures).filter(name => /^(telemetry-A|event-C|s
   add(`fixture-${name}`, topic, message);
 }
 add('sim-a-values', topics.a, a(), {kind: 0, source: 1, luxPresent: 1, luxValid: 1, lux: 42.5});
+add('sim-a-soil-calibrating', topics.a, base('telemetry', 'A',
+  {lux: 200, soilRaw: 1420, soilMoisturePct: null, temperatureC: null, humidityPct: null},
+  {lux: 'ok', soil: 'calibrating', air: 'not_installed'}),
+  {luxValid: 1, soilRawPresent: 1, soilRawValid: 1, soilRaw: 1420, soilPctPresent: 1, soilPctValid: 0, soilCalibrating: 1});
+add('sim-a-soil-ok', topics.a, base('telemetry', 'A',
+  {lux: 200, soilRaw: 1200, soilMoisturePct: 52.5},
+  {lux: 'ok', soil: 'ok'}),
+  {luxValid: 1, soilRawPresent: 1, soilRawValid: 1, soilRaw: 1200, soilPctPresent: 1, soilPctValid: 1, soilMoisturePct: 52.5, soilQualityOk: 1});
 add('sim-c-state', topics.state, state(), {kind: 1, source: 1, coverPresent: 1, imuValid: 1, coverState: 2});
 add('sim-c-event', topics.event, event(), {kind: 2, source: 1, coverPresent: 1, imuValid: 1, coverState: 1, eventCode: 'COVER_OPENED'});
 const cAngles = JSON.parse(readFileSync(join(fixtures, 'telemetry-C.valid.json'), 'utf8'));
@@ -172,11 +182,20 @@ cases.push({name: 'payload-exact-byte-limit', topic: topics.a,
 
 let matched = 0;
 let receiverLimits = 0;
-for (const [index, test] of cases.entries()) {
+const plan = cases.map((test, index) => {
   const path = join(payloadDirectory, `${String(index).padStart(3, '0')}-${test.name}.json`);
-  writeFileSync(path, test.payload);
+  if (!options.has('--results')) writeFileSync(path, test.payload);
+  return [test.topic, path];
+});
+if (options.has('--prepare')) {
+  writeFileSync(options.get('--prepare'), JSON.stringify(plan), 'utf8');
+  process.exit(0);
+}
+const captured = options.has('--results') ? JSON.parse(readFileSync(options.get('--results'), 'utf8')) : null;
+if (captured !== null) assert.equal(captured.length, cases.length);
+for (const [index, test] of cases.entries()) {
   const expected = test.receiverLimit ? false : validateMessage(test.topic, test.message).ok;
-  const result = spawnSync(executable, [test.topic, path], {encoding: 'utf8', maxBuffer: 64 * 1024, windowsHide: true});
+  const result = captured?.[index] ?? spawnSync(executable, plan[index], {encoding: 'utf8', maxBuffer: 64 * 1024, windowsHide: true});
   assert.ifError(result.error);
   assert.equal(result.status, expected ? 0 : 2, `${test.name}: expected ${expected ? 'ACCEPT' : 'REJECT'}, output=${result.stdout} ${result.stderr}`);
   if (expected) {

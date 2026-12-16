@@ -13,6 +13,8 @@
 #include "sproutsync_protocol.h"
 
 #define SPROUTSYNC_BOOT_RANDOM_BYTES 16U
+typedef char SproutSyncBootTagMustFit[
+    sizeof(SPROUTSYNC_BOOT_ID_PREFIX) + 2U * SPROUTSYNC_BOOT_RANDOM_BYTES <= SPROUTSYNC_BOOT_ID_BUFFER_SIZE ? 1 : -1];
 
 int SproutSyncBuildBootId(char *buffer, size_t buffer_size)
 {
