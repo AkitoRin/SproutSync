@@ -3,10 +3,7 @@
 		<!-- 图 1：可审计养护构成方形堆叠柱状图（对标图 2 风格） -->
 		<view class="audit-card glass-card">
 			<view class="card-top">
-				<view>
-					<view class="card-title">养护指数审计</view>
-					<view class="card-sub">{{ analytics.formulaNote }}</view>
-				</view>
+				<view class="card-title">养护指数审计</view>
 				<view class="range-seg">
 					<view
 						class="range-btn"
@@ -20,6 +17,7 @@
 					>30 天</view>
 				</view>
 			</view>
+			<view v-if="analytics.formulaNote" class="formula-note num-tabular">{{ analytics.formulaNote }}</view>
 
 			<view class="date-bar">
 				<text class="date-range num-tabular">{{ analytics.rangeText }}</text>
@@ -253,7 +251,7 @@ export default {
 
 .card-top {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: 16rpx;
 }
@@ -266,6 +264,13 @@ export default {
 	font-size: 21rpx;
 	color: var(--muted);
 	margin-top: 4rpx;
+}
+.formula-note {
+	font-size: 20rpx;
+	color: var(--muted);
+	margin-top: 12rpx;
+	line-height: 1.4;
+	white-space: nowrap;
 }
 
 .range-seg {
@@ -292,7 +297,7 @@ export default {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	margin-top: 20rpx;
+	margin-top: 16rpx;
 }
 .date-range {
 	font-size: 23rpx;

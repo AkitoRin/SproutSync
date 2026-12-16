@@ -13,6 +13,17 @@ export const DEFAULT_PROFILE = {
 	daysTogether: 12
 }
 
+export const SPECIES_PRESETS = [
+	'桌面绿萝',
+	'白掌',
+	'多肉植物',
+	'文竹',
+	'虎皮兰',
+	'豆瓣绿',
+	'迷迭香',
+	'薄荷'
+]
+
 export const BACKEND_PRESETS = [
 	{ key: 'hotspot', label: '热点真机', url: 'http://192.168.137.1:3000' },
 	{ key: 'cloud', label: '云服务器', url: 'http://121.196.100.183' },

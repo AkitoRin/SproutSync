@@ -149,7 +149,8 @@
 				<view class="sb-footer">
 					<view class="sb-user-card">
 						<view class="sb-avatar">
-							<ui-icon name="sprout" :size="16" unit="px" color="#ffffff" />
+							<image v-if="userAvatarUrl" class="sb-avatar-img" :src="userAvatarUrl" mode="aspectFill" />
+							<ui-icon v-else name="sprout" :size="16" unit="px" color="#ffffff" />
 						</view>
 						<view class="sb-user-meta">
 							<text class="sb-user-name">{{ userNickname }}</text>
@@ -215,19 +216,74 @@
 
 				<!-- 滚动主内容区 -->
 				<view class="main-body">
+					<button
+						v-if="canOperateHardware && sessionRecoveryNodes.length"
+						class="session-recovery-bar"
+						:disabled="confirmingSessions"
+						@click="onConfirmOnlineSessions"
+					>
+						<ui-icon name="refresh" :size="18" unit="px" color="#09645b" />
+						<text>{{ confirmingSessions ? '正在确认开发板新会话…' : '检测到开发板重新上电，一键确认新会话' }}</text>
+						<text class="session-recovery-nodes">板 {{ sessionRecoveryNodes.join('、') }}</text>
+					</button>
+
+					<view v-if="activeNav === 'overview'" class="page-head">
+						<view>
+							<text class="page-title">养成舱运行总览</text>
+							<text class="page-sub">
+								舱体 {{ chamberCode }} · 当前照料「{{ plantName }}」（{{ plantSpecies }}） ·
+								{{ alertsList.length ? `${alertsList.length} 项待关注提示` : '三板硬件与安全守护状态稳定' }}
+							</text>
+						</view>
+						<text class="page-date mono">{{ todayDateLabel }}</text>
+					</view>
+					<view v-else-if="activeNav === 'devices'" class="page-head">
+						<view>
+							<text class="page-title">三板硬件实时监测</text>
+							<text class="page-sub">
+								BearPi-HM Nano (Hi3861) 三板联动诊断 · 严格区分 REAL 实机与 SIM 演示边界，不伪造未接入传感器读数
+							</text>
+						</view>
+						<text class="kpi-badge" :class="isRealChamber ? 'badge-pine' : 'badge-amber'">
+							当前通道：{{ chamberSource }}
+						</text>
+					</view>
+
+					<view v-if="showHardwareControls" class="ws-card hardware-panel">
+						<view class="hardware-heading">
+							<text class="panel-title">主控板 B 远程执行与守护控制</text>
+							<text class="hardware-state">{{ hardwareStateText }}</text>
+						</view>
+						<view class="hardware-actions">
+							<button
+								v-for="action in hardwareActions"
+								:key="action.key"
+								class="ws-btn ws-btn--ghost hardware-btn"
+								:class="{ 'hardware-btn--stop': action.key === 'stop' }"
+								:disabled="stopBusy || (commandBusy && action.key !== 'stop')"
+								@click="onHardwareAction(action.key)"
+							>{{ action.label }}</button>
+						</view>
+						<text v-if="commandError" class="hardware-error" role="status">{{ commandError }}</text>
+						<view class="hardware-history">
+							<text class="hardware-history-title">最近指令与 B 板 ACK</text>
+							<text v-if="commandListError" class="hardware-error">{{ commandListError }}</text>
+							<text v-else-if="!commandRows.length" class="hardware-empty">{{ commandListLoaded ? '暂无下发记录' : '正在读取指令记录…' }}</text>
+							<view v-if="commandRows.length" class="hardware-history-list">
+								<view v-for="row in commandRows" :key="row.requestId" class="hardware-history-row">
+									<view class="hardware-record">
+										<text class="hardware-record-title">{{ row.action }}</text>
+										<text class="hardware-record-meta mono" :title="row.requestId">{{ row.issuedAt }} · {{ row.origin }}</text>
+									</view>
+									<text class="hardware-receipt" :class="'receipt-' + row.status">{{ row.receipt }}</text>
+									<text class="hardware-record-meta">{{ row.ack }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+
 					<!-- ============== 视图 1：运行总览 ============== -->
 					<template v-if="activeNav === 'overview'">
-						<view class="page-head">
-							<view>
-								<text class="page-title">养成舱运行总览</text>
-								<text class="page-sub">
-									舱体 {{ chamberCode }} · 当前照料「{{ plantName }}」（{{ plantSpecies }}） ·
-									{{ alertsList.length ? `${alertsList.length} 项待关注提示` : '三板硬件与安全守护状态稳定' }}
-								</text>
-							</view>
-							<text class="page-date mono">{{ todayDateLabel }}</text>
-						</view>
-
 						<!-- 4 列 KPI 核心指标卡片 -->
 						<view class="kpi-grid">
 							<view class="ws-card kpi-card">
@@ -372,18 +428,6 @@
 
 					<!-- ============== 视图 2：三板硬件监测 ============== -->
 					<template v-else-if="activeNav === 'devices'">
-						<view class="page-head">
-							<view>
-								<text class="page-title">三板硬件实时监测</text>
-								<text class="page-sub">
-									BearPi-HM Nano (Hi3861) 三板联动诊断 · 严格区分 REAL 实机与 SIM 演示边界，不伪造未接入传感器读数
-								</text>
-							</view>
-							<text class="kpi-badge" :class="isRealChamber ? 'badge-pine' : 'badge-amber'">
-								当前通道：{{ chamberSource }}
-							</text>
-						</view>
-
 						<view class="board-grid">
 							<view v-for="b in boardCards" :key="b.nodeId" class="ws-card board-card">
 								<view class="board-head">
@@ -394,8 +438,8 @@
 										<text class="board-name">{{ b.title }}</text>
 										<text class="board-role">{{ b.role }}</text>
 									</view>
-									<text class="kpi-badge" :class="b.fresh ? 'badge-pine' : 'badge-amber'">
-										{{ b.fresh ? '新鲜在线' : '待报/陈旧' }}
+									<text class="kpi-badge" :class="b.fresh && !sessionRecoveryNodes.includes(b.nodeId) ? 'badge-pine' : 'badge-amber'">
+										{{ sessionRecoveryNodes.includes(b.nodeId) ? '会话待确认' : b.fresh ? '新鲜在线' : '待报/陈旧' }}
 									</text>
 								</view>
 
@@ -571,7 +615,7 @@
 						<view class="ws-card chamber-banner">
 							<view class="cb-left">
 								<view class="panel-ico panel-ico--pine">
-									<ui-icon name="nfc" :size="18" unit="px" color="#256f4a" />
+									<ui-icon name="chamber" :size="18" unit="px" color="#256f4a" />
 								</view>
 								<view>
 									<view class="cb-title-row">
@@ -687,7 +731,7 @@
 									</view>
 									<view class="set-kv">
 										<text class="set-k">数据库引擎</text>
-										<text class="set-v mono">SQLite WAL (006)</text>
+										<text class="set-v mono">SQLite WAL</text>
 									</view>
 								</view>
 
@@ -778,6 +822,7 @@ import {
 	getAuthToken,
 	getCachedUser,
 	getCachedChamber,
+	getResolvedAvatarUrl,
 	getLocalCareRules,
 	saveLocalCareRules,
 	clearAuthSession,
@@ -787,8 +832,19 @@ import {
 	saveCareProfileRemote,
 	resetCareProfileRemote,
 	fetchConsoleOverview,
-	fetchConsoleHistory
+	fetchConsoleHistory,
+	confirmOnlineDeviceSessions,
+	fetchRecentCommands
 } from '@/api/account.js'
+import {
+	HARDWARE_ACTIONS,
+	canOperateBoardB,
+	formatSessionConfirmation,
+	formatCommandAction,
+	formatCommandReceipt,
+	formatHardwareError,
+	sendHardwareAction
+} from '@/utils/hardware.js'
 
 const NAV_TABS = [
 	{ key: 'overview', label: '运行总览' },
@@ -797,6 +853,9 @@ const NAV_TABS = [
 	{ key: 'rules', label: '舱体与守护规则' },
 	{ key: 'settings', label: '账户与系统设置' }
 ]
+
+const COMMAND_ORIGINS = { MP: '小程序', WEB: '网页', CARE_PROFILE: '守护规则', SESSION_CONFIRMATION: '会话确认' }
+const SAFETY_LABELS = { INIT: '初始化', NORMAL: '正常', MAINT: '维护锁定', FAULT: '故障保护' }
 
 function formatTimeShort(iso) {
 	if (!iso) return '—'
@@ -823,6 +882,14 @@ export default {
 
 			// 控制台数据
 			overview: null,
+			hardwareActions: HARDWARE_ACTIONS,
+			confirmingSessions: false,
+			commandBusy: false,
+			stopBusy: false,
+			commandError: '',
+			commandListError: '',
+			commandListLoaded: false,
+			recentCommands: [],
 			historyPayload: null,
 			historyDays: 7,
 			analytics: {
@@ -866,6 +933,10 @@ export default {
 			const u = (this.overview && this.overview.user) || this.user
 			return (u && u.nickname) || '园艺守护者'
 		},
+		userAvatarUrl() {
+			const u = (this.overview && this.overview.user) || this.user
+			return getResolvedAvatarUrl(u)
+		},
 		authMethodLabel() {
 			const m =
 				(this.overview && (this.overview.authMethod || (this.overview.session && this.overview.session.authMethod))) ||
@@ -887,6 +958,42 @@ export default {
 		},
 		isRealChamber() {
 			return this.chamberSource === 'REAL'
+		},
+		canOperateHardware() {
+			return this.overview?.accessState === 'READY' &&
+				canOperateBoardB(this.overview.user, this.overview.chamber, this.overview.authMethod)
+		},
+		showHardwareControls() {
+			return this.canOperateHardware && ['overview', 'devices'].includes(this.activeNav)
+		},
+		hardwareStateText() {
+			const board = this.nodesObj.B
+			if (!(board?.currentState || board?.state)?.observedFresh) return '等待 B 板实时状态'
+			return `守护 ${this.safetyModeText} · 水泵 ${this.pumpModeText} · ${this.lightOnText}`
+		},
+		sessionRecoveryNodes() {
+			if (!this.isRealChamber) return []
+			return ['A', 'B', 'C'].filter((id) => {
+				const node = this.nodesObj[id]
+				return node?.hasFreshCandidate || node?.sessionConflict ||
+					node?.latestTelemetry?.sessionConflict || node?.currentState?.sessionConflict
+			})
+		},
+		commandRows() {
+			return this.recentCommands.map((record) => {
+				const safety = SAFETY_LABELS[record.safetyModeAfter] || record.safetyModeAfter
+				return {
+					requestId: record.requestId,
+					action: formatCommandAction(record),
+					status: record.status,
+					receipt: formatCommandReceipt(record),
+					issuedAt: formatTimeShort(record.issuedAt),
+					origin: COMMAND_ORIGINS[record.origin] || record.origin || '—',
+					ack: record.ack
+						? [`ACK ${formatTimeShort(record.ackedAt)}`, safety && `守护 ${safety}`].filter(Boolean).join(' · ')
+						: '尚未收到 B 板 ACK'
+				}
+			})
 		},
 		chamberBindingRev() {
 			return (this.activeChamber && this.activeChamber.bindingRevision) || 1
@@ -957,6 +1064,7 @@ export default {
 				lightOn: bFresh ? bData.lightOn === true : false,
 				pumpMode: bFresh && bData.pumpMode ? bData.pumpMode : 'IDLE',
 				safetyMode: bFresh && bData.safetyMode ? bData.safetyMode : 'INIT',
+				faultCode: bFresh ? bData.faultCode : null,
 				coverState,
 				pitchDeg: c.pitchDeg != null ? c.pitchDeg : null,
 				rollDeg: c.rollDeg != null ? c.rollDeg : null,
@@ -1006,11 +1114,9 @@ export default {
 			return '盖态待确认'
 		},
 		safetyModeText() {
-			const m = this.sensorObj.safetyMode
-			if (m === 'NORMAL') return '正常'
-			if (m === 'MAINT') return '维护锁定'
-			if (m === 'FAULT') return '故障保护'
-			return '初始化'
+			if (this.sensorObj.faultCode === 'MANUAL_STOP') return '急停锁定'
+			if (this.sensorObj.faultCode === 'POT_TIPPED') return '倾倒保护'
+			return SAFETY_LABELS[this.sensorObj.safetyMode] || SAFETY_LABELS.INIT
 		},
 		pumpModeText() {
 			const p = this.sensorObj.pumpMode
@@ -1246,7 +1352,14 @@ export default {
 			return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 		}
 	},
+	watch: {
+		showHardwareControls(visible) {
+			if (visible) this.startCommandPolling()
+			else this.stopCommandPolling()
+		}
+	},
 	mounted() {
+		this._consoleActive = true
 		this._qrPollTimer = null
 		this._qrTickTimer = null
 		this._bindPollTimer = null
@@ -1348,10 +1461,95 @@ export default {
 			if (this._undoTimer) { clearTimeout(this._undoTimer); this._undoTimer = null }
 		},
 		stopAllTimers() {
+			this._consoleActive = false
+			this._consoleRequest = null
 			this.stopQrTimers()
 			this.stopBindTimer()
 			this.stopConsoleTimer()
+			this.stopCommandPolling()
 			this.clearUndoTimer()
+		},
+		startCommandPolling() {
+			if (!this._consoleActive || this._commandPollTimer) return
+			this.loadRecentCommands()
+			this._commandPollTimer = setInterval(() => this.loadRecentCommands(), 2000)
+		},
+		stopCommandPolling() {
+			clearInterval(this._commandPollTimer)
+			this._commandPollTimer = null
+			this._commandListRequest = null
+		},
+		async loadRecentCommands(force = false) {
+			if (!this._consoleActive || !this.showHardwareControls || (this._commandListRequest && !force)) return
+			const request = {}
+			this._commandListRequest = request
+			try {
+				const res = await fetchRecentCommands()
+				if (this._commandListRequest !== request) return
+				const hasNewAck = this.commandListLoaded && !force && res.commands.some((record) =>
+					record.ack && !this.recentCommands.some((previous) =>
+						previous.requestId === record.requestId && previous.ackSeq === record.ackSeq &&
+						previous.ackBootId === record.ackBootId && previous.status === record.status
+					)
+				)
+				this.recentCommands = res.commands
+				this.commandListLoaded = true
+				this.commandListError = ''
+				if (hasNewAck) this.loadConsoleData(false, true)
+			} catch (error) {
+				if (this._commandListRequest !== request) return
+				if (error.statusCode === 401) this.redirectToLogin()
+				else this.commandListError = formatHardwareError(error, '指令记录读取失败')
+			} finally {
+				if (this._commandListRequest === request) this._commandListRequest = null
+			}
+		},
+		async onHardwareAction(key) {
+			const emergencyStop = key === 'stop'
+			if (!this._consoleActive || !this.showHardwareControls || this.stopBusy || (this.commandBusy && !emergencyStop)) return
+			if (!getAuthToken()) {
+				this.redirectToLogin()
+				return
+			}
+			const busyKey = emergencyStop ? 'stopBusy' : 'commandBusy'
+			this[busyKey] = true
+			this.commandError = ''
+			try {
+				const record = await sendHardwareAction(key, { origin: 'WEB' })
+				if (!this._consoleActive) return
+				if (!this.recentCommands.some((item) => item.requestId === record.requestId)) {
+					this.recentCommands = [record, ...this.recentCommands].slice(0, 20)
+				}
+			} catch (error) {
+				if (!this._consoleActive) return
+				if (error.statusCode === 401) this.redirectToLogin()
+				else this.commandError = formatHardwareError(error, '指令未确认')
+			} finally {
+				this[busyKey] = false
+				this.loadRecentCommands(true)
+				this.loadConsoleData(false, true)
+			}
+		},
+		async onConfirmOnlineSessions() {
+			if (!this._consoleActive || !this.canOperateHardware || this.confirmingSessions || !this.sessionRecoveryNodes.length) return
+			if (!getAuthToken()) {
+				this.redirectToLogin()
+				return
+			}
+			this.confirmingSessions = true
+			try {
+				const res = await confirmOnlineDeviceSessions()
+				if (!this._consoleActive) return
+				uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+				this.loadConsoleData(false, true)
+				this.loadRecentCommands(true)
+			} catch (error) {
+				if (!this._consoleActive) return
+				if (error.statusCode === 401) this.redirectToLogin()
+				else uni.showToast({ title: formatHardwareError(error, '确认新会话失败'), icon: 'none', duration: 2400 })
+			} finally {
+				this.confirmingSessions = false
+			}
 		},
 
 		async bootstrap() {
@@ -1372,11 +1570,14 @@ export default {
 		},
 
 		/* ==================== 控制台数据与门禁切换 ==================== */
-		async loadConsoleData(showToast) {
-			if (this.loadingConsole) return
+		async loadConsoleData(showToast, force = false) {
+			if (!this._consoleActive || (this.loadingConsole && !force)) return
+			const request = {}
+			this._consoleRequest = request
 			this.loadingConsole = true
 			try {
 				const ov = await fetchConsoleOverview()
+				if (this._consoleRequest !== request) return
 				this.backendAlive = true
 				this.overview = ov
 				this.lastSyncAt = Date.now()
@@ -1404,12 +1605,13 @@ export default {
 					this.enterBindingGate()
 				} else {
 					this.enterConsoleWorkbench()
-					await this.loadHistoryData()
-					if (showToast) {
+					if (!force) await this.loadHistoryData()
+					if (showToast && this._consoleRequest === request) {
 						uni.showToast({ title: '已同步最新控制台数据', icon: 'none', duration: 1300 })
 					}
 				}
 			} catch (e) {
+				if (this._consoleRequest !== request) return
 				if (e && e.statusCode === 401) {
 					clearAuthSession()
 					this.user = null
@@ -1419,7 +1621,7 @@ export default {
 					uni.showToast({ title: (e && e.message) || '刷新失败', icon: 'none', duration: 1800 })
 				}
 			} finally {
-				this.loadingConsole = false
+				if (this._consoleRequest === request) this.loadingConsole = false
 			}
 		},
 		enterBindingGate() {
@@ -2143,11 +2345,17 @@ export default {
 	width: 34px;
 	height: 34px;
 	border-radius: 50%;
+	overflow: hidden;
 	background: #171918;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
+}
+.sb-avatar-img {
+	width: 100%;
+	height: 100%;
+	display: block;
 }
 .sb-user-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sb-user-name { font-size: 13px; font-weight: 700; color: #171918; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2241,6 +2449,59 @@ export default {
 .page-title { display: block; font-size: 24px; font-weight: 700; color: #171918; letter-spacing: -0.3px; }
 .page-sub { display: block; margin-top: 4px; font-size: 13px; color: #6c746f; }
 .page-date { font-size: 13px; color: #767e79; }
+
+.session-recovery-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	width: 100%;
+	margin: 0;
+	padding: 12px 16px;
+	border: 1px solid #9fd8cc;
+	border-radius: 12px;
+	background: #e4f7f2;
+	color: #09645b;
+	text-align: left;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.5;
+}
+.session-recovery-nodes { margin-left: auto; font-size: 12px; }
+.session-recovery-bar::after, .hardware-btn::after { border: 0; }
+.hardware-panel { padding: 20px; }
+.hardware-heading, .hardware-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+.hardware-heading { justify-content: space-between; }
+.hardware-actions { margin: 14px 0 16px; }
+.hardware-btn { width: auto; margin: 0; line-height: 1.4; }
+.hardware-btn--stop { color: #a33724; border-color: #e8bdb3; }
+.hardware-state, .hardware-empty, .hardware-record-meta { font-size: 12px; color: #59615c; }
+.hardware-error { display: block; font-size: 13px; color: #a33724; }
+.hardware-history { padding-top: 14px; border-top: 1px solid #eaecf0; }
+.hardware-history-title { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 700; }
+.hardware-history-list { max-height: 280px; overflow-y: auto; }
+.hardware-history-row {
+	display: grid;
+	grid-template-columns: minmax(122px, 1fr) minmax(170px, 2fr) minmax(130px, 1fr);
+	align-items: center;
+	gap: 10px 16px;
+	padding: 9px 0;
+	border-bottom: 1px solid #eff1f3;
+}
+.hardware-history-row:last-child { border-bottom: 0; }
+.hardware-record-title, .hardware-record-meta { display: block; }
+.hardware-record-title { font-size: 13px; font-weight: 600; }
+.hardware-receipt { font-size: 13px; color: #475467; }
+.receipt-completed { color: #256f4a; }
+.receipt-rejected, .receipt-failed { color: #a33724; }
+@media (max-width: 650px) {
+	.hardware-history-row { grid-template-columns: 1fr; row-gap: 3px; }
+}
 
 /* 4 列 KPI */
 .kpi-grid {

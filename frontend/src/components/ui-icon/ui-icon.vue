@@ -47,6 +47,8 @@ const STROKE_PATHS = {
 		'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="#ffffff"/><circle cx="15" cy="17" r="2.2" fill="#ffffff"/>',
 	cpu:
 		'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3"/>',
+	flask:
+		'<path d="M9.5 3.5h5"/><path d="M10.5 3.5v5.2l-5 8.5A2.2 2.2 0 0 0 7.4 20.5h9.2a2.2 2.2 0 0 0 1.9-3.3l-5-8.5V3.5"/><path d="M8.2 14.8h7.6"/>',
 	lock:
 		'<rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7"/>',
 	edit:
@@ -62,7 +64,9 @@ const STROKE_PATHS = {
 	pin:
 		'<path d="M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.4 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.3"/>',
 	nfc:
-		'<path d="M6 8.5a7 7 0 0 1 0 7"/><path d="M9.5 6.2a10.5 10.5 0 0 1 0 11.6"/><path d="M13 4.2a14 14 0 0 1 0 15.6"/><circle cx="4.2" cy="12" r="1.2"/>',
+		'<rect x="4" y="6" width="16" height="12" rx="2.6"/><path d="M9.2 10.2a3.2 3.2 0 0 1 0 3.6M12 8.8a5.4 5.4 0 0 1 0 6.4M14.8 7.5a7.5 7.5 0 0 1 0 9"/>',
+	chamber:
+		'<rect x="5" y="3.2" width="14" height="3.2" rx="1.6"/><path d="M6.2 6.4v10.8a3.2 3.2 0 0 0 3.2 3.2h5.2a3.2 3.2 0 0 0 3.2-3.2V6.4"/><path d="M6.4 16.2h11.2"/><path d="M12 16.2v-4.4"/><path d="M12 12.6c0-1.8 1.4-2.9 3-2.9"/><path d="M12 13.5c0-1.6-1.2-2.5-2.7-2.5"/>',
 	qrcode:
 		'<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><rect x="8.2" y="8.2" width="3" height="3" rx="0.5"/><rect x="12.8" y="8.2" width="3" height="3" rx="0.5"/><rect x="8.2" y="12.8" width="3" height="3" rx="0.5"/><path d="M13 14.3h2.8M14.4 12.8v3"/>',
 	rotate:

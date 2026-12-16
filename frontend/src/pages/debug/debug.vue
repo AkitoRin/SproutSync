@@ -3,7 +3,7 @@
 		<view class="content">
 			<view class="lab-banner glass-card">
 				<view class="lab-banner-ico">
-					<ui-icon name="cpu" :size="34" color="#1f9d62" />
+					<ui-icon name="flask" :size="30" color="#1f9d62" />
 				</view>
 				<view class="lab-banner-body">
 					<text class="lab-banner-title">设备状态与实验室</text>
@@ -13,38 +13,17 @@
 			<view class="section-title">实机连线配置与三板实时状态</view>
 			<view class="panel glass-card">
 				<view class="preview-row">
-					<text class="row-label">开启演示预览</text>
-					<!-- #ifdef H5 -->
-					<view
-						class="preview-help-trigger"
-						:class="{ 'hover-dismissed': helpHoverDismissed }"
-						role="button"
-						tabindex="0"
-						aria-label="演示预览说明"
-						:aria-expanded="demoHelpOpen"
-						@mousedown="beginDemoHelpPress"
-						@touchstart="beginDemoHelpPress"
-						@mouseleave="helpHoverDismissed = false"
-						@click.stop="toggleDemoHelp"
-						@keydown.enter.stop.prevent="toggleDemoHelp"
-						@keydown.space.stop.prevent="toggleDemoHelp"
-						@longpress.stop="openDemoHelpOnLongPress"
-					>
-						<text class="preview-help-icon">?</text>
+					<view class="preview-label-group">
+						<text class="row-label preview-label">开启演示预览</text>
+						<help-tip
+							text="使用 Mock 数据用来无硬件模拟小程序展示功能，并非真实数据！"
+							align="left-safe"
+							:width="440"
+							aria-label="演示预览说明"
+							:open="demoHelpOpen"
+							@update:open="demoHelpOpen = $event"
+						/>
 					</view>
-					<!-- #endif -->
-					<!-- #ifndef H5 -->
-					<view
-						class="preview-help-trigger"
-						aria-role="button"
-						aria-label="演示预览说明"
-						@touchstart="beginDemoHelpPress"
-						@click.stop="toggleDemoHelp"
-						@longpress.stop="openDemoHelpOnLongPress"
-					>
-						<text class="preview-help-icon">?</text>
-					</view>
-					<!-- #endif -->
 					<view
 						class="ios-switch preview-switch"
 						:class="{ 'is-on': isDemoMode }"
@@ -54,9 +33,6 @@
 						@click="toggleDemoPreview"
 					>
 						<view class="ios-switch-thumb"></view>
-					</view>
-					<view class="preview-tip" :class="{ 'is-visible': demoHelpOpen }" @click.stop>
-						<text>使用 Mock 数据用来无硬件模拟小程序展示功能，并非真实数据！</text>
 					</view>
 				</view>
 
@@ -103,13 +79,13 @@
 						v-for="card in nodeCards"
 						:key="card.id"
 						class="node-box"
-						:class="{ 'node-box--full': card.id === 'C', 'node-box--offline': !card.online }"
+						:class="{ 'node-box--full': card.id === 'C', 'node-box--offline': !card.online && !card.candidate }"
 					>
 						<view class="node-head">
 							<text class="node-id">节点 {{ card.id }}</text>
 							<text class="node-role">{{ card.role }}</text>
-							<text class="status-chip node-status" :class="card.online ? 'ok' : 'off'">
-								{{ card.online ? '在线' : '离线' }}
+							<text class="status-chip node-status" :class="card.candidate ? 'candidate' : card.online ? 'ok' : 'off'">
+								{{ card.candidate ? '待确认' : card.online ? '在线' : '离线' }}
 							</text>
 						</view>
 						<view class="node-reading">
@@ -118,6 +94,30 @@
 						</view>
 						<text class="node-meta">{{ card.meta }}</text>
 					</view>
+				</view>
+
+				<button
+					class="lab-hw-btn lab-confirm-btn"
+					:class="{ 'lab-confirm-btn--fresh': candidateNodes.length }"
+					:disabled="!hardwareAllowed || confirmingSessions"
+					@click="onConfirmOnlineSessions"
+				>{{ confirmingSessions ? '正在确认开发板会话…' : '一键确认重上电开发板会话' }}</button>
+				<text v-if="candidateNodes.length" class="lab-confirm-hint">板 {{ candidateNodes.join('、') }} 已重新上电，等待确认新会话</text>
+
+				<view class="lab-hardware">
+					<text class="lab-hardware-title">B 板硬件联调快捷指令</text>
+					<view class="lab-hardware-actions">
+						<button
+							v-for="action in hardwareActions"
+							:key="action.key"
+							class="lab-hw-btn"
+							:class="{ 'lab-hw-btn--stop': action.key === 'stop' }"
+							:disabled="!hardwareAllowed || busyActions.stop || busyActions[action.key]"
+							@click="onHardwareAction(action)"
+						>{{ action.labLabel || action.label }}</button>
+					</view>
+					<text v-if="!hardwareAllowed" class="lab-hardware-feedback">请登录并绑定实机控制板 B</text>
+					<text v-else-if="hardwareFeedback" class="lab-hardware-feedback">{{ hardwareFeedback }}</text>
 				</view>
 
 				<view class="btn btn--ghost refresh-btn" hover-class="btn-press" @click="refreshLive(true)">
@@ -189,8 +189,19 @@ import * as weather from '@/utils/weather.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
 import { expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
+import { confirmOnlineDeviceSessions, getAuthToken, getCachedChamber, getCachedUser } from '@/api/account.js'
+import {
+	HARDWARE_ACTIONS,
+	canOperateBoardB,
+	formatSessionConfirmation,
+	formatCommandReceipt,
+	formatHardwareError,
+	sendHardwareAction,
+	waitForCommandReceipt
+} from '@/utils/hardware.js'
 
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
+import HelpTip from '@/components/help-tip/help-tip.vue'
 
 const STORAGE_KEY = 'sproutsync_debug_override'
 const NODE_ROLES = { A: '环境采集', B: '执行安全', C: '舱盖保护' }
@@ -228,18 +239,22 @@ const STATE_LIST = [
 
 export default {
 	name: 'debug-page',
-	components: { UiIcon },
+	components: { UiIcon, HelpTip },
 	data() {
 		return {
 			backendPresets: profile.BACKEND_PRESETS,
 			dataMode: 'real',
 			demoHelpOpen: false,
-			helpHoverDismissed: false,
 			baseUrl: 'http://127.0.0.1:3000',
 			autoRefresh: true,
 			liveOverview: null,
 			realLoading: false,
 			realError: '',
+			hardwareAllowed: false,
+			hardwareActions: HARDWARE_ACTIONS,
+			confirmingSessions: false,
+			busyActions: {},
+			hardwareFeedback: '',
 			states: STATE_LIST,
 			current: 'happy',
 			derived: 'happy',
@@ -253,6 +268,9 @@ export default {
 		isDemoMode() {
 			return this.dataMode === 'demo'
 		},
+		candidateNodes() {
+			return this.liveOverview?.candidateNodes || []
+		},
 		brokerStatus() {
 			if (this.realError) return '服务断连'
 			if (!this.liveOverview) return '等待连接'
@@ -263,6 +281,7 @@ export default {
 			return Object.entries(NODE_ROLES).map(([id, role]) => {
 				const node = live?.nodes[id]
 				const online = node?.online === true
+				const candidate = node?.hasFreshCandidate === true
 				const reading = online ? live.sensor : node?.latest
 				const time = clockTime(node?.lastSeenAt)
 				let value = '未上电 / 无数据'
@@ -276,7 +295,12 @@ export default {
 				let meta = this.realError ? '暂未连上后端' : '等待设备上报'
 				if (online) meta = time ? `最近上报 ${time}` : '已观测到设备上报'
 				if (!online && node?.hasHistory) meta = `离线 · 末次上报 ${time || '时间未知'}`
-				return { id, role, online, value, meta }
+				if (candidate) {
+					const seenAt = clockTime(node.candidateLastSeenAt)
+					value = '新会话已上报'
+					meta = seenAt ? `最近上报 ${seenAt} · 待确认` : '开发板重新上电 · 待确认'
+				}
+				return { id, role, online, candidate, value, meta }
 			})
 		},
 		coverSummary() {
@@ -293,19 +317,27 @@ export default {
 		if (this.isDemoMode) this.renderOverride(uni.getStorageSync(STORAGE_KEY) || {})
 	},
 	onShow() {
+		this._pageVisible = true
 		motion.sync(this)
+		this.syncHardwareAccess()
 		this.liveOverview = expireLiveOverview(this.liveOverview)
 		this.refreshLive(false)
 		this.restartTimer()
 	},
 	onHide() {
+		this._pageVisible = false
 		this.closeDemoHelp()
 		this.stopTimer()
 	},
 	onUnload() {
+		this._pageVisible = false
+		this._lastBoardAction = null
 		this.stopTimer()
 	},
 	methods: {
+		syncHardwareAccess() {
+			this.hardwareAllowed = Boolean(getAuthToken() && canOperateBoardB(getCachedUser(), getCachedChamber()))
+		},
 		restartTimer() {
 			this.stopTimer()
 			this._timer = setInterval(() => {
@@ -319,26 +351,7 @@ export default {
 				this._timer = null
 			}
 		},
-		beginDemoHelpPress() {
-			this._helpLongPressed = false
-		},
-		openDemoHelpOnLongPress() {
-			this._helpLongPressed = true
-			this.demoHelpOpen = true
-		},
-		toggleDemoHelp() {
-			if (this._helpLongPressed) {
-				this._helpLongPressed = false
-				return
-			}
-			if (this.demoHelpOpen) {
-				this.closeDemoHelp()
-			} else {
-				this.demoHelpOpen = true
-			}
-		},
 		closeDemoHelp() {
-			if (this.demoHelpOpen) this.helpHoverDismissed = true
 			this.demoHelpOpen = false
 		},
 		toggleDemoPreview() {
@@ -364,9 +377,11 @@ export default {
 			this.baseUrl = current.baseUrl
 			if (current.baseUrl !== previousUrl) {
 				this._liveRequest = null
+				this._lastBoardAction = null
 				this.liveOverview = null
 				this.realLoading = false
 				this.realError = ''
+				this.hardwareFeedback = ''
 			}
 		},
 		saveAndRefresh() {
@@ -380,8 +395,8 @@ export default {
 			haptics.tapLight()
 			this.restartTimer()
 		},
-		async refreshLive(showFeedback) {
-			if (this.realLoading) return
+		async refreshLive(showFeedback, force = false) {
+			if (this.realLoading && !force) return
 			const request = {}
 			this._liveRequest = request
 			this.realLoading = true
@@ -404,6 +419,50 @@ export default {
 				this.realError = '连接失败：' + ((e && e.message) || '请确认后端服务已启动，微信小程序需在本地设置勾选「不校验合法域名」')
 			} finally {
 				if (this._liveRequest === request) this.realLoading = false
+			}
+		},
+		async onConfirmOnlineSessions() {
+			this.syncHardwareAccess()
+			if (!this.hardwareAllowed || this.confirmingSessions) return
+			const baseUrl = profile.getConnectionPrefs().baseUrl
+			this.confirmingSessions = true
+			try {
+				const res = await confirmOnlineDeviceSessions()
+				if (baseUrl !== profile.getConnectionPrefs().baseUrl) return
+				if (this._pageVisible) {
+					uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+				}
+				this.refreshLive(false, true)
+			} catch (error) {
+				if (this._pageVisible) {
+					uni.showToast({ title: formatHardwareError(error, '确认新会话失败'), icon: 'none', duration: 2400 })
+				}
+			} finally {
+				this.confirmingSessions = false
+				this.syncHardwareAccess()
+			}
+		},
+		async onHardwareAction(action) {
+			this.syncHardwareAccess()
+			if (!this.hardwareAllowed || this.busyActions.stop || this.busyActions[action.key]) return
+			const operation = {}
+			const isLatest = () => this._lastBoardAction === operation
+			const label = action.labLabel || action.label
+			this._lastBoardAction = operation
+			this.busyActions[action.key] = true
+			this.hardwareFeedback = `${label} · 正在下发…`
+			try {
+				const first = await sendHardwareAction(action.key, { origin: 'MP', durationMs: 2000 })
+				if (!isLatest()) return
+				this.hardwareFeedback = `${label} · ${formatCommandReceipt(first)}`
+				const receipt = await waitForCommandReceipt(first, isLatest)
+				if (isLatest()) this.hardwareFeedback = `${label} · ${formatCommandReceipt(receipt)}`
+			} catch (error) {
+				if (isLatest()) this.hardwareFeedback = `${label} · ${formatHardwareError(error, '指令未确认')}`
+			} finally {
+				this.busyActions[action.key] = false
+				this.syncHardwareAccess()
+				if (this._pageVisible) this.refreshLive(false, true)
 			}
 		},
 		formatVal(val, unit) {
@@ -532,64 +591,18 @@ export default {
 .row-label { font-size: 25rpx; color: var(--ink-2); font-weight: 500; }
 
 .preview-row {
-	display: grid;
-	grid-template-columns: auto auto 1fr auto;
-	align-items: center;
-	column-gap: 4rpx;
-	padding-bottom: 8rpx;
-}
-.preview-switch { grid-column: 4; }
-.preview-help-trigger {
-	width: 52rpx;
-	height: 52rpx;
 	display: flex;
 	align-items: center;
-	justify-content: center;
+	justify-content: space-between;
+	padding-bottom: 10rpx;
 }
-.preview-help-icon {
-	width: 30rpx;
-	height: 30rpx;
-	box-sizing: border-box;
-	border: 1rpx solid #8b9a91;
-	border-radius: 50%;
-	display: flex;
+.preview-label-group {
+	display: inline-flex;
 	align-items: center;
-	justify-content: center;
-	font-size: 20rpx;
-	font-weight: 600;
-	color: var(--ink-2);
+	gap: 8rpx;
 }
-.preview-tip {
-	display: none;
-	position: relative;
-	grid-column: 1 / -1;
-	margin-top: 8rpx;
-	padding: 16rpx 20rpx;
-	border-radius: 16rpx;
-	background: #234237;
-	box-shadow: 0 6rpx 16rpx rgba(21, 56, 37, 0.14);
-	color: #ffffff;
-	font-size: 23rpx;
-	line-height: 1.55;
-	overflow-wrap: break-word;
-}
-.preview-tip.is-visible { display: block; }
-.preview-tip::before {
-	content: '';
-	position: absolute;
-	top: -6rpx;
-	left: 174rpx;
-	width: 12rpx;
-	height: 12rpx;
-	background: #234237;
-	transform: rotate(45deg);
-}
-/* #ifdef H5 */
-.preview-help-trigger { cursor: pointer; }
-@media (hover: hover) and (pointer: fine) {
-	.preview-help-trigger:not(.hover-dismissed):hover ~ .preview-tip { display: block; }
-}
-/* #endif */
+.preview-label { line-height: 28rpx; }
+.preview-switch { flex-shrink: 0; }
 .preview-notice {
 	margin: 6rpx 0 14rpx;
 	padding: 14rpx 18rpx;
@@ -666,6 +679,7 @@ export default {
 .status-chip.ok { color: var(--jade-deep); background: var(--jade-soft); }
 .status-chip.warn { color: var(--amber-deep); background: var(--amber-soft); }
 .status-chip.off { color: #675f55; background: #eee9df; }
+.status-chip.candidate { color: #09645b; background: #d9f6ee; }
 
 .nodes-grid {
 	display: grid;
@@ -699,6 +713,43 @@ export default {
 .node-val { font-size: 28rpx; font-weight: 700; color: var(--jade-deep); margin-top: 4rpx; }
 .node-box--offline .node-val { color: #6f675b; }
 .node-meta { font-size: 20rpx; color: var(--muted); }
+
+.lab-hardware {
+	margin-top: 20rpx;
+	padding-top: 18rpx;
+	border-top: 1rpx solid var(--line);
+}
+.lab-hardware-title { display: block; font-size: 24rpx; font-weight: 700; color: var(--ink); }
+.lab-hardware-actions {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10rpx;
+	margin-top: 12rpx;
+}
+.lab-hw-btn {
+	width: 100%;
+	margin: 0;
+	padding: 10rpx 8rpx;
+	border: 1rpx solid var(--line);
+	border-radius: 14rpx;
+	background: #ffffff;
+	color: var(--ink);
+	font-size: 22rpx;
+	font-weight: 600;
+	line-height: 1.45;
+}
+.lab-hw-btn::after { border: 0; }
+.lab-hw-btn--stop { color: #a33724; border-color: #e8bdb3; }
+.lab-confirm-btn { margin-top: 14rpx; padding: 14rpx; }
+.lab-confirm-btn--fresh { background: #d9f6ee; border-color: #87cdbc; color: #09645b; }
+.lab-hardware-feedback, .lab-confirm-hint {
+	display: block;
+	margin-top: 10rpx;
+	font-size: 22rpx;
+	color: var(--muted);
+	line-height: 1.5;
+}
+.lab-confirm-hint { color: #09645b; }
 
 .refresh-btn {
 	margin-top: 20rpx;

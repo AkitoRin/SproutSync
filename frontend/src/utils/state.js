@@ -34,7 +34,7 @@ export const PUMP_MODES = {
 	COOLDOWN: 'COOLDOWN'
 }
 
-/** C 的舱盖状态（文档 3.4 / 4.2）。UNKNOWN 一律按保守侧处理 */
+/** C 的舱盖状态（文档 3.4 / 4.2） */
 export const COVER_STATES = {
 	OPEN: 'OPEN',
 	CLOSED: 'CLOSED',
@@ -69,7 +69,12 @@ export const REJECT_CODES = {
 	REJECTED_NO_SENSOR: '土壤传感器不可用',
 	REJECTED_SOIL_WET: '土壤已经很湿啦',
 	REJECTED_ALREADY_RUNNING: '正在浇水，请稍候',
-	REJECTED_SLEEPING: '植物休眠中，明天再浇吧'
+	REJECTED_SLEEPING: '植物休眠中，明天再浇吧',
+	REJECTED_BOARD_OFFLINE: '控制板 B 当前离线，暂不可浇水',
+	REJECTED_POT_TIPPED: '花盆已倾倒，水泵和补光已锁定',
+	REJECTED_POT_UNCONFIRMED: '等待 C 板确认花盆直立，暂时禁止浇水',
+	REJECTED_STOP_LATCHED: '当前处于紧急停机锁定，请先解除急停',
+	REJECTED_UNKNOWN_PUMP: '水泵状态待确认，暂不可浇水'
 }
 
 /** 取拒绝码的中文文案；未知码原样返回，便于排查 */
@@ -129,12 +134,12 @@ export function deriveDeviceState(sensor) {
  * 情绪优先级（从高到低）：
  * 1. 手动休眠
  * 2. FAULT / MAINT / INIT   → maint
- * 3. 舱盖 OPEN 或 UNKNOWN   → maint（UNKNOWN 必须保守，不能当作安全）
+ * 3. 开盖、倾倒或急停       → maint（演示场景中 UNKNOWN 也进入维护态）
  * 4. 土壤有效且低于干燥阈值  → thirsty
  * 5. 光照有效且低于下限、土壤正常 → lowLight
  * 6. 其余                   → happy
  */
-export function derivePlantState(sensor, manualState) {
+export function derivePlantState(sensor, manualState, { isRealMode = false } = {}) {
 	if (manualState === 'sleeping') return 'sleeping'
 
 	const dev = deriveDeviceState(sensor)
@@ -144,9 +149,9 @@ export function derivePlantState(sensor, manualState) {
 	if (dev.safetyMode === SAFETY_MODES.MAINT) return 'maint'
 	if (dev.safetyMode === SAFETY_MODES.INIT) return 'maint'
 
-	// 舱盖：明确开盖 → 维护；未知 → 同样按维护态保守处理
 	if (dev.coverState === COVER_STATES.OPEN) return 'maint'
-	if (dev.coverState === COVER_STATES.UNKNOWN) return 'maint'
+	if (!isRealMode && dev.coverState === COVER_STATES.UNKNOWN) return 'maint'
+	if (isRealMode && (s.potTilt?.state === 'TIPPED' || ['POT_TIPPED', 'MANUAL_STOP'].includes(s.faultCode))) return 'maint'
 
 	const soilQ = getQuality(s, 'soil')
 	const luxQ = getQuality(s, 'lux')
@@ -177,24 +182,34 @@ function allow() {
 /**
  * @param {object} sensor  后端聚合快照
  * @param {string} stateKey 当前植物情绪（用于休眠判断）
+ * @param {object} options 实机模式及 B 板在线状态
  * @returns {{enabled:boolean, reasonCode:string|null, reason:string}}
  */
-export function deriveWaterButton(sensor, stateKey) {
+export function deriveWaterButton(sensor, stateKey, { isRealMode = false, onlineB = false } = {}) {
 	const s = sensor || {}
 	const dev = deriveDeviceState(s)
+
+	if (isRealMode) {
+		if (!onlineB) return deny('REJECTED_BOARD_OFFLINE')
+		if (s.faultCode === 'MANUAL_STOP') return deny('REJECTED_STOP_LATCHED')
+		if (s.faultCode === 'POT_TIPPED' || s.potTilt?.state === 'TIPPED') return deny('REJECTED_POT_TIPPED')
+		if (s.safetyMode === SAFETY_MODES.INIT) return deny('REJECTED_POT_UNCONFIRMED')
+	}
 
 	// 1. 初始化 / 故障 / 维护锁定（safetyMode 全局约束）
 	if (dev.safetyMode === SAFETY_MODES.INIT) return deny('REJECTED_INIT')
 	if (dev.safetyMode === SAFETY_MODES.FAULT) return deny('REJECTED_FAULT')
 	if (dev.safetyMode === SAFETY_MODES.MAINT) return deny('REJECTED_MAINT_OPEN')
 
-	// 2. 舱盖：开盖拒绝；未知同样拒绝（文档：未知不能当成合盖）
+	// 2. 无舱单盆实机只拦截明确开盖，演示仍保留盖态未知的演练。
 	if (dev.coverState === COVER_STATES.OPEN) return deny('REJECTED_MAINT_OPEN')
-	if (dev.coverState === COVER_STATES.UNKNOWN) return deny('REJECTED_UNKNOWN_COVER')
+	if (!isRealMode && dev.coverState === COVER_STATES.UNKNOWN) return deny('REJECTED_UNKNOWN_COVER')
 
 	// 3. 泵状态：运行中 / 冷却中都不接受新的启动请求
 	if (dev.pumpRunning) return deny('REJECTED_ALREADY_RUNNING')
 	if (dev.pumpCooling) return deny('REJECTED_IN_COOLDOWN')
+
+	if (isRealMode) return s.pumpMode === PUMP_MODES.IDLE ? allow() : deny('REJECTED_UNKNOWN_PUMP')
 
 	// 4. 土壤数据必须有效（stale 视为过期，invalid/未安装视为不可用）
 	const soilQ = getQuality(s, 'soil')

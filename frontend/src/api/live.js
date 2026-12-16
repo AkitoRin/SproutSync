@@ -88,7 +88,7 @@ function parseQuality(sample) {
 export function emptyLiveSensor() {
 	return {
 		lux: null, soilRaw: null, soilMoisturePct: null, temperatureC: null, humidityPct: null,
-		feedbackLux: null, safetyMode: 'INIT', pumpMode: 'IDLE', lightOn: false,
+		feedbackLux: null, safetyMode: 'INIT', pumpMode: 'IDLE', lightOn: false, faultCode: null,
 		coverState: 'UNKNOWN', potTilt: null, pitchDeg: null, rollDeg: null,
 		quality: { lux: 'offline', soil: 'offline', air: 'offline', feedbackLux: 'offline', imu: 'offline' },
 		source: 'REAL',
@@ -125,6 +125,9 @@ function nodeStatus(summary, samples, state, online) {
 		latest,
 		count: samples.length,
 		online,
+		hasFreshCandidate: Boolean(summary?.hasFreshCandidate),
+		candidateBootId: summary?.candidateBootId ?? null,
+		candidateLastSeenAt: summary?.candidateLastSeenAt ?? null,
 		hasHistory: Boolean(latest || state || lastSeenAt),
 		lastSeenAt
 	}
@@ -213,6 +216,7 @@ function buildOverview({ health, deviceMap, history, stateB, stateC, source, fet
 			safetyMode: safetyFresh && ['INIT', 'NORMAL', 'MAINT', 'FAULT'].includes(rawSafety) ? rawSafety : 'INIT',
 			pumpMode: safetyFresh && ['IDLE', 'RUNNING', 'COOLDOWN'].includes(rawPump) ? rawPump : 'IDLE',
 			lightOn: safetyFresh && stateBPayload?.data?.lightOn === true,
+			faultCode: safetyFresh ? (stateBPayload?.data?.faultCode ?? null) : null,
 			coverState: coverFresh && ['OPEN', 'CLOSED'].includes(rawCover) ? rawCover : 'UNKNOWN',
 			potTilt: summaryCWindow > elapsedMs ? (deviceMap.C?.potTilt || null) : null,
 			pitchDeg: readNumber(pose?.pitchDeg, quality.imu),
@@ -223,6 +227,7 @@ function buildOverview({ health, deviceMap, history, stateB, stateC, source, fet
 		},
 		nodes,
 		offlineNodes,
+		candidateNodes: NODE_IDS.filter((id) => Boolean(deviceMap[id]?.hasFreshCandidate)),
 		onlineCount: NODE_IDS.length - offlineNodes.length,
 		history,
 		fetchedAt,

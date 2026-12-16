@@ -129,13 +129,32 @@ export function saveLocalCareRules(values, revision) {
 	return next
 }
 
+function resolveUserAvatarUrl(rawUrl) {
+	if (!rawUrl || typeof rawUrl !== 'string') return ''
+	const trimmed = rawUrl.trim()
+	if (!trimmed) return ''
+	if (/^(https?:|data:)/i.test(trimmed)) return trimmed
+	return resolveApiUrl(trimmed.startsWith('/') ? trimmed : '/' + trimmed)
+}
+
 function normalizeUserRecord(user, sessionLike) {
 	if (!user || typeof user !== 'object') return null
 	const authMethod =
 		(sessionLike && sessionLike.authMethod) ||
 		user.authMethod ||
 		''
-	return authMethod ? Object.assign({}, user, { authMethod }) : Object.assign({}, user)
+	const rawAvatar = user.avatarUrl || ''
+	const normalized = Object.assign({}, user, {
+		avatarUrl: resolveUserAvatarUrl(rawAvatar),
+		rawAvatarUrl: rawAvatar
+	})
+	if (authMethod) normalized.authMethod = authMethod
+	return normalized
+}
+
+export function getResolvedAvatarUrl(user) {
+	if (!user || typeof user !== 'object') return ''
+	return resolveUserAvatarUrl(user.rawAvatarUrl || user.avatarUrl || '')
 }
 
 function saveAuthSession({ token, user, session, authMethod }) {
@@ -245,7 +264,7 @@ export async function syncSessionFromServer() {
 			saveProfile({
 				name: res.plant.plantName || res.plant.name || '沐芽',
 				species: res.plant.species || '桌面绿萝',
-				daysTogether: res.plant.daysTogether || 12
+				daysTogether: Number(res.plant.daysTogether || 1)
 			})
 		}
 		if (res.careProfile && res.careProfile.values) {
@@ -335,8 +354,29 @@ export async function bindChamberRemote({ method, payload, claimCode, plantName,
 	if (res.plant) {
 		saveProfile({
 			name: res.plant.plantName || res.plant.name || '沐芽',
-			species: res.plant.species || '桌面绿萝'
+			species: res.plant.species || '桌面绿萝',
+			daysTogether: Number(res.plant.daysTogether || 1)
 		})
+	}
+	return res
+}
+
+export async function updateUserProfileRemote({ nickname, avatarDataUrl } = {}) {
+	const data = {}
+	if (typeof nickname === 'string' && nickname.trim()) {
+		data.nickname = nickname.trim().slice(0, 40)
+	}
+	if (avatarDataUrl !== undefined) {
+		data.avatarDataUrl = avatarDataUrl
+	}
+	const res = await apiRequest('/api/v1/auth/profile', {
+		method: 'PUT',
+		data,
+		auth: true
+	})
+	if (res && res.user) {
+		const cached = getCachedUser()
+		uni.setStorageSync(USER_KEY, normalizeUserRecord(res.user, cached))
 	}
 	return res
 }
@@ -701,4 +741,59 @@ export async function fetchConsoleHistory({ days = 7, limit = 30 } = {}) {
 		auth: true,
 		timeoutMs: 10000
 	})
+}
+
+export function issueWaterCommand(data) {
+	return apiRequest('/api/v1/commands/water', { method: 'POST', data, auth: true })
+}
+
+export function issueLightCommand(data) {
+	return apiRequest('/api/v1/commands/light', { method: 'POST', data, auth: true })
+}
+
+export function issueStopCommand(data) {
+	return apiRequest('/api/v1/commands/stop', { method: 'POST', data, auth: true })
+}
+
+export function fetchCommandById(requestId) {
+	return apiRequest(`/api/v1/commands/${encodeURIComponent(requestId)}`, { auth: true })
+}
+
+export function fetchRecentCommands({ limit = 20 } = {}) {
+	return apiRequest(`/api/v1/commands?limit=${encodeURIComponent(limit)}`, { auth: true })
+}
+
+export function fetchDeviceSessions() {
+	return apiRequest('/api/v1/devices/sessions', { auth: true })
+}
+
+export function confirmOnlineDeviceSessions(data = {}) {
+	return apiRequest('/api/v1/devices/sessions/confirm-online', { method: 'POST', data, auth: true })
+}
+
+const COMMAND_REASONS = {
+	REJECTED_COOLDOWN: '水泵正在冷却保护中（至少间隔 1 分钟）',
+	REJECTED_BUSY: '水泵正在运行中，泵灯互斥暂不可操作',
+	REJECTED_PUMP_BUSY: '水泵正在运行中，泵灯互斥暂不可操作',
+	REJECTED_POT_TIPPED: '花盆已倾倒，水泵和补光已锁定',
+	REJECTED_POT_UNCONFIRMED: '等待 C 板确认花盆直立，暂时禁止浇水',
+	REJECTED_MAINT_OPEN: '舱盖打开维护中，水泵和补光已锁定',
+	REJECTED_STOP_LATCHED: '当前处于紧急停机锁定，请先解除急停',
+	ABORTED_SAFETY: '触发保护，已中止本次操作',
+	REJECTED_REQUIRE_COVER: '守护规则要求确认舱盖已闭合',
+	REJECTED_FAULT: '控制板 B 处于故障保护中',
+	REJECTED_EXPIRED: '指令已过期，请重新发起',
+	REJECTED_DUPLICATE: '控制板 B 已处理过这条指令',
+	REJECTED_RETAINED: '控制板 B 拒绝执行保留消息',
+	REJECTED_INVALID_COMMAND: '控制板 B 无法识别这条指令',
+	REJECTED_INVALID_CONFIG: '控制板 B 未接受本次守护配置',
+	MQTT_NOT_CONNECTED: '后端尚未连接 MQTT，暂无法下发指令',
+	MQTT_PUBLISH_FAILED: '后端未能通过 MQTT 下发指令'
+}
+
+export function formatCommandReason(reasonCode) {
+	if (!reasonCode || reasonCode === 'OK') return ''
+	return Object.prototype.hasOwnProperty.call(COMMAND_REASONS, reasonCode)
+		? COMMAND_REASONS[reasonCode]
+		: reasonCode
 }

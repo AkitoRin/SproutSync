@@ -3,7 +3,7 @@
 	<view></view>
 	<!-- #endif -->
 	<!-- #ifndef H5 -->
-	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }">
+	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }" @click="webScanHelpOpen = false">
 		<view class="ambient-orb ambient-orb--sun orb-1"></view>
 		<view class="ambient-orb ambient-orb--jade orb-2"></view>
 
@@ -19,16 +19,17 @@
 
 		<top-bar>
 			<view class="nav-title-col">
-				<text class="nav-eyebrow">PROFILE &amp; CARE</text>
 				<text class="nav-title">我的</text>
 			</view>
 		</top-bar>
 
 		<view class="content">
-			<!-- 1. 微信身份认证卡 -->
+			<!-- 1. 账号信息卡 -->
 			<view class="account-card glass-card" hover-class="btn-press" @click="onAccountTap">
-				<view class="avatar" :class="{ 'avatar--on': !!user }">
+				<view class="avatar" :class="{ 'avatar--on': !!user && !userAvatarUrl }">
+					<image v-if="user && userAvatarUrl" class="avatar-img" :src="userAvatarUrl" mode="aspectFill" />
 					<ui-icon
+						v-else
 						:name="user ? 'sprout' : 'user'"
 						:size="40"
 						:color="user ? '#ffffff' : '#171918'"
@@ -37,30 +38,39 @@
 				<view class="account-info">
 					<view class="account-name-row">
 						<text class="account-name">{{ user ? user.nickname : '微信一键登录' }}</text>
-						<text v-if="user" class="auth-badge auth-badge--real">
-							{{ authBadgeLabel }}
-						</text>
 					</view>
 					<view class="account-sub">
 						{{ !user
-							? '微信授权登录后，可绑定养成舱（控制板 B）并同步养护规则'
-							: '微信身份已认证 · 支持同步控制板 B 与桌面控制台' }}
+							? '微信登录后可绑定养成舱并同步养护档案'
+							: (user.isDemo ? '当前为演示体验账号' : '轻触可同步微信头像与昵称 · 多端实时同步') }}
 					</view>
 				</view>
-				<view class="account-btn">
-					<text>{{ user ? '退出' : (authBusy ? '授权中…' : '微信登录') }}</text>
+				<view v-if="!user" class="account-btn">
+					<text>{{ authBusy ? '授权中…' : '微信登录' }}</text>
+				</view>
+				<view v-else-if="!user.isDemo" class="account-btn">
+					<text>微信资料</text>
 				</view>
 			</view>
 
 			<!-- #ifdef MP-WEIXIN -->
 			<!-- 微信/小程序端专属：一键扫码登录电脑网页控制台 -->
 			<view class="web-scan-card glass-card" hover-class="btn-press" @click="onScanWebLogin">
-				<view class="web-scan-ico">
-					<ui-icon name="monitor" :size="32" color="#171918" />
+				<view class="web-scan-ico card-ico-box">
+					<ui-icon name="monitor" :size="30" color="#171918" />
 				</view>
 				<view class="web-scan-body">
-					<text class="web-scan-title">扫一扫登录网页控制台</text>
-					<text class="web-scan-sub">扫描电脑端 SproutSync 登录二维码，同步查看三板硬件与审计数据</text>
+					<view class="web-scan-head">
+						<text class="web-scan-title">扫一扫登录网页控制台</text>
+						<help-tip
+							text="扫描网页端二维码进入控制台，同步查看相关设备信息与数据"
+							align="center"
+							:width="470"
+							aria-label="扫一扫登录网页控制台说明"
+							:open="webScanHelpOpen"
+							@update:open="webScanHelpOpen = $event"
+						/>
+					</view>
 				</view>
 				<view class="web-scan-pill">
 					<ui-icon name="qrcode" :size="24" color="#ffffff" />
@@ -69,52 +79,44 @@
 			</view>
 			<!-- #endif -->
 
-			<!-- 2. 我的养成舱 · 控制板 B 中枢绑定（NFC 碰一碰 + 扫码 + 设备码） -->
+			<!-- 2. 我的养成舱 -->
 			<view class="section-head">
 				<text class="section-label">我的养成舱</text>
-				<text class="section-hint">单舱绑定主控板 B</text>
 			</view>
 			<view class="chamber-card glass-card">
 				<template v-if="chamber">
 					<view class="chamber-top">
-						<view class="chamber-ico chamber-ico--on">
-							<ui-icon name="nfc" :size="32" color="#256f4a" />
+						<view class="chamber-ico card-ico-box chamber-ico--on">
+							<ui-icon name="chamber" :size="30" color="#256f4a" />
 						</view>
 						<view class="chamber-meta">
 							<view class="chamber-code-row">
 								<text class="chamber-code mono">{{ chamber.chamberCode }}</text>
 								<text class="chamber-tag" :class="chamber.source === 'REAL' ? 'tag-real' : 'tag-sim'">
-									{{ chamber.source === 'REAL' ? '实机舱 REAL' : '演示舱 SIM' }}
+									{{ chamber.source === 'REAL' ? '实机舱' : '演示舱' }}
 								</text>
 							</view>
-							<text class="chamber-sub">
-								已以控制板 B 为中枢接入 · 同舱打包 A 采集 / B 主控 / C 守护
-							</text>
+							<text class="chamber-sub">养成舱已就绪 · 实时监测环境并守护植物生长</text>
 						</view>
 					</view>
-					<view class="chamber-nodes">
-						<text class="node-pill">板 A · 光照环境</text>
-						<text class="node-pill node-pill--hub">板 B · 决策中枢</text>
-						<text class="node-pill">板 C · 开盖守护</text>
-					</view>
 					<view class="chamber-foot">
-						<text class="chamber-uid">{{ chamber.nfcTagUid ? `NFC UID ${chamber.nfcTagUid}` : '绑定版本 v' + (chamber.bindingRevision || 1) }}</text>
+						<text class="chamber-uid">{{ chamber.nfcTagUid ? '已通过 NFC 碰一碰接入' : `已关联「${plant.name}」的养护档案` }}</text>
 						<view class="chamber-unbind" hover-class="btn-press" @click="onUnbindChamber">解绑设备</view>
 					</view>
 				</template>
 				<template v-else>
 					<view class="chamber-empty">
-						<view class="chamber-ico">
-							<ui-icon name="nfc" :size="32" color="#5c6660" />
+						<view class="chamber-ico card-ico-box">
+							<ui-icon name="chamber" :size="30" color="#5c6660" />
 						</view>
 						<view class="chamber-meta">
 							<text class="chamber-empty-title">尚未绑定养成舱</text>
-							<text class="chamber-sub">碰一碰控制板 B 的 NFC、扫码或输入设备码即可一次关联 A/B/C 三板</text>
+							<text class="chamber-sub">将手机贴近养成舱 NFC 区域、扫码或输入设备码即可完成绑定</text>
 						</view>
 					</view>
 					<view class="chamber-bind-btn btn btn--primary" hover-class="btn-press" @click="openBindSheet">
-						<ui-icon name="nfc" :size="28" color="#ffffff" />
-						<text>绑定控制板 B 接入养成舱</text>
+						<ui-icon name="chamber" :size="28" color="#ffffff" />
+						<text>绑定我的养成舱</text>
 					</view>
 				</template>
 			</view>
@@ -125,12 +127,12 @@
 			</view>
 			<view class="profile-card glass-card">
 				<view class="profile-top">
-					<view>
+					<view class="profile-identity">
 						<view class="profile-name-row">
 							<text class="profile-name">{{ plant.name }}</text>
 							<text class="profile-species">{{ plant.species }}</text>
 						</view>
-						<view class="profile-days">陪伴第 {{ plant.daysTogether }} 天 · 当前处于{{ stageLabel }}期</view>
+						<view class="profile-days">陪伴第 {{ plantDays }} 天 · 当前处于{{ stageLabel }}期</view>
 					</view>
 					<view class="rename-pill" hover-class="btn-press" @click="openRename">
 						<ui-icon name="edit" :size="24" color="#147347" />
@@ -138,12 +140,12 @@
 					</view>
 				</view>
 
-				<view class="stage-bar">
-					<view class="stage-step" :class="{ reached: true, current: stage === 'sprout' }">发芽</view>
-					<view class="stage-line" :class="{ filled: stage !== 'sprout' }"></view>
-					<view class="stage-step" :class="{ reached: stage !== 'sprout', current: stage === 'grow' }">成长</view>
-					<view class="stage-line" :class="{ filled: stage === 'mature' }"></view>
-					<view class="stage-step" :class="{ reached: stage === 'mature', current: stage === 'mature' }">成熟</view>
+				<view class="growth-box">
+					<view class="growth-head">
+						<text class="growth-title">成长曲线</text>
+						<text class="growth-milestone">{{ growthMilestoneText }}</text>
+					</view>
+					<image class="growth-svg" :src="growthChartUri" mode="widthFix" />
 				</view>
 			</view>
 
@@ -162,10 +164,10 @@
 			</view>
 			<view class="group-card glass-card">
 				<view class="guard-intro">
-					<view class="guard-shield">
+					<view class="guard-shield card-ico-box">
 						<ui-icon name="shield" :size="30" color="#1f9d62" />
 					</view>
-					<text class="guard-desc">点击下方规则可按植物习性微调；浇水硬上限（≤3 秒）、冷却下限（≥1 分钟）与开盖停泵仍由控制板 B 在本地独立兜底。</text>
+					<text class="guard-desc">按植物习性点按微调，安全红线由本地硬件兜底</text>
 				</view>
 
 				<view
@@ -180,7 +182,7 @@
 						<text class="rule-hint">{{ spec.hint }}</text>
 					</view>
 					<view class="rule-right">
-						<text class="rule-val num-tabular" :class="{ 'is-custom': careRules[spec.key] !== spec.defaultVal }">
+						<text class="rule-val num-tabular">
 							{{ formatVal(spec, careRules[spec.key]) }}
 						</text>
 						<ui-icon name="chevron" :size="22" color="#a1a8a3" />
@@ -218,14 +220,20 @@
 				<text class="section-label">高级选项</text>
 			</view>
 			<view class="lab-entry glass-card" hover-class="btn-press" @click="goLab">
-				<view class="lab-ico">
-					<ui-icon name="cpu" :size="32" color="#4b6456" />
+				<view class="lab-ico card-ico-box">
+					<ui-icon name="flask" :size="30" color="#4b6456" />
 				</view>
 				<view class="lab-body">
 					<view class="lab-title">设备状态与实验室</view>
 					<view class="lab-sub">{{ connectionSummary }}</view>
 				</view>
 				<ui-icon name="chevron" :size="28" color="#8ea397" />
+			</view>
+
+			<view v-if="user" class="logout-zone">
+				<view class="logout-btn" hover-class="btn-press" @click="openLogoutConfirm">
+					<text>退出登录</text>
+				</view>
 			</view>
 
 			<view class="footer">SproutSync · 晨露植物志</view>
@@ -280,8 +288,8 @@
 						<input v-model="bindForm.plantName" class="form-input" maxlength="8" placeholder="沐芽" />
 					</view>
 					<view class="form-item form-col">
-						<text class="form-label">植物品种</text>
-						<input v-model="bindForm.species" class="form-input" maxlength="12" placeholder="桌面绿萝" />
+						<text class="form-label">品种</text>
+						<input v-model="bindForm.species" class="form-input" maxlength="16" placeholder="桌面绿萝" />
 					</view>
 				</view>
 
@@ -343,18 +351,84 @@
 		<view v-if="showRename" class="sheet-mask" @click="closeRename">
 			<view class="sheet-panel glass-card glass-card--strong" @click.stop>
 				<view class="sheet-handle"></view>
-				<view class="sheet-title">给植物起个喜欢的名字</view>
+				<view class="sheet-title">给植物起个喜欢的名字吧</view>
 				<view class="form-item">
 					<text class="form-label">植物昵称</text>
 					<input v-model="draftName" class="form-input" maxlength="8" placeholder="例如：沐芽、青柠、小绿" />
 				</view>
 				<view class="form-item">
-					<text class="form-label">品种备注</text>
-					<input v-model="draftSpecies" class="form-input" maxlength="12" placeholder="例如：桌面绿萝" />
+					<text class="form-label">品种</text>
+					<input v-model="draftSpecies" class="form-input" maxlength="16" placeholder="输入植物品种，或从下方常见品种直选" />
+					<view class="species-presets">
+						<text class="species-presets-label">常见室内品种（可点选直填）</text>
+						<view class="species-chips">
+							<view
+								v-for="item in speciesPresets"
+								:key="item"
+								class="species-chip"
+								:class="{ active: draftSpecies === item }"
+								@click="draftSpecies = item"
+							>{{ item }}</view>
+						</view>
+					</view>
 				</view>
 				<view class="sheet-actions">
 					<view class="btn btn--ghost" hover-class="btn-press" @click="closeRename">取消</view>
 					<view class="btn btn--primary" hover-class="btn-press" @click="saveRename">保存</view>
+				</view>
+			</view>
+		</view>
+
+		<!-- 弹层 F：同步微信头像与昵称 -->
+		<view v-if="showUserProfileSheet" class="sheet-mask" @click="closeUserProfileSheet">
+			<view class="sheet-panel glass-card glass-card--strong" @click.stop>
+				<view class="sheet-handle"></view>
+				<view class="sheet-title">个人资料与微信头像</view>
+				<view class="sheet-desc">轻触头像或输入框可快速选用当前微信账号的信息并同步网页端</view>
+
+				<view class="mp-profile-avatar-row">
+					<button
+						class="mp-avatar-picker"
+						open-type="chooseAvatar"
+						@chooseavatar="onChooseWechatAvatar"
+					>
+						<image v-if="draftAvatarPreview" class="mp-avatar-img" :src="draftAvatarPreview" mode="aspectFill" />
+						<view v-else class="mp-avatar-placeholder">
+							<ui-icon name="sprout" :size="44" color="#ffffff" />
+						</view>
+					</button>
+					<text class="mp-avatar-tip">点击圆圈选择你的微信头像</text>
+				</view>
+
+				<view class="form-item">
+					<text class="form-label">用户昵称</text>
+					<input
+						v-model="draftNickname"
+						type="nickname"
+						class="form-input"
+						maxlength="24"
+						placeholder="轻触上方可自动填入微信昵称"
+						@blur="onNicknameBlur"
+					/>
+				</view>
+
+				<view class="sheet-actions">
+					<view class="btn btn--ghost" hover-class="btn-press" @click="closeUserProfileSheet">取消</view>
+					<view class="btn btn--primary" hover-class="btn-press" @click="saveUserProfile">
+						{{ savingUserProfile ? '同步中…' : '保存并同步' }}
+					</view>
+				</view>
+			</view>
+		</view>
+
+		<!-- 弹层 E：退出登录防误触确认 -->
+		<view v-if="showLogoutConfirm" class="sheet-mask confirm-mask" @click="closeLogoutConfirm">
+			<view class="confirm-dialog glass-card glass-card--strong" @click.stop>
+				<text class="confirm-title">您确认要退出吗？</text>
+				<text class="confirm-desc">退出后将清除本机登录态，重新登录即可恢复档案与规则</text>
+				<view class="confirm-actions">
+					<view class="btn btn--soft-gray" hover-class="btn-press" @click="confirmLogout">退出</view>
+					<view class="btn btn--primary" hover-class="btn-press" @click="closeLogoutConfirm">取消</view>
 				</view>
 			</view>
 		</view>
@@ -376,11 +450,13 @@ import {
 	isDefaultCareRules,
 	getCachedUser,
 	getCachedChamber,
+	getResolvedAvatarUrl,
 	getLocalCareRules,
 	saveLocalCareRules,
 	syncSessionFromServer,
 	loginWechatAccount,
 	logoutAccount,
+	updateUserProfileRemote,
 	bindChamberRemote,
 	unbindChamberRemote,
 	savePlantProfileRemote,
@@ -400,6 +476,7 @@ import TopBar from '@/components/top-bar/top-bar.vue'
 import FloatingDock from '@/components/floating-dock/floating-dock.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 import UndoBanner from '@/components/undo-banner/undo-banner.vue'
+import HelpTip from '@/components/help-tip/help-tip.vue'
 
 export default {
 	name: 'settings-page',
@@ -407,7 +484,8 @@ export default {
 		TopBar,
 		FloatingDock,
 		UiIcon,
-		UndoBanner
+		UndoBanner,
+		HelpTip
 	},
 	// #ifdef H5
 	created() {
@@ -451,13 +529,108 @@ export default {
 			// 弹层：植物改名
 			showRename: false,
 			draftName: '',
-			draftSpecies: ''
+			draftSpecies: '',
+			speciesPresets: profile.SPECIES_PRESETS,
+			webScanHelpOpen: false,
+			showLogoutConfirm: false,
+			showUserProfileSheet: false,
+			draftNickname: '',
+			draftAvatarPreview: '',
+			draftAvatarDataUrl: undefined,
+			savingUserProfile: false
 		}
 	},
 	computed: {
-		authBadgeLabel() {
-			if (!this.user) return ''
-			return '微信认证'
+		userAvatarUrl() {
+			return getResolvedAvatarUrl(this.user)
+		},
+		plantDays() {
+			return Math.max(1, Number((this.plant && this.plant.daysTogether) || 1))
+		},
+		growthMilestoneText() {
+			const d = this.plantDays
+			if (d < 3) return `距成长期还差 ${3 - d} 天`
+			if (d < 10) return `距成熟期还差 ${10 - d} 天`
+			return '已进入繁茂成熟期'
+		},
+		growthChartUri() {
+			const days = this.plantDays
+			const W = 620
+			const H = 176
+			const padL = 48
+			const padR = 48
+			const plotW = W - padL - padR
+			const topY = 36
+			const botY = 128
+
+			const dayToT = (d) => {
+				if (d <= 1) return 0.05
+				if (d < 3) return 0.05 + ((d - 1) / 2) * 0.29
+				if (d < 10) return 0.34 + ((d - 3) / 7) * 0.38
+				return 0.72 + Math.min(1, (d - 10) / 20) * 0.28
+			}
+			const ratioAt = (t) => {
+				const s = t * t * (3 - 2 * t)
+				return 0.14 + 0.86 * (0.35 * t + 0.65 * s)
+			}
+			const pointAt = (t) => ({
+				x: padL + t * plotW,
+				y: botY - ratioAt(t) * (botY - topY)
+			})
+
+			const tCur = dayToT(days)
+			const fullPts = []
+			const donePts = []
+			const steps = 28
+			for (let i = 0; i <= steps; i++) {
+				const t = i / steps
+				fullPts.push(pointAt(t))
+				if (t < tCur) donePts.push(pointAt(t))
+			}
+			const curPt = pointAt(tCur)
+			donePts.push(curPt)
+
+			const toLine = (pts) => pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
+			const fullD = toLine(fullPts)
+			const doneD = toLine(donePts)
+			const areaD = `${doneD} L${curPt.x.toFixed(1)} ${botY.toFixed(1)} L${donePts[0].x.toFixed(1)} ${botY.toFixed(1)} Z`
+
+			const milestones = [
+				{ t: 0.05, label: '发芽', sub: '第 1 天', reached: true },
+				{ t: 0.34, label: '成长', sub: '第 3 天', reached: days >= 3 },
+				{ t: 0.72, label: '成熟', sub: '第 10 天+', reached: days >= 10 }
+			]
+			const nodesSvg = milestones.map((m) => {
+				const p = pointAt(m.t)
+				const stroke = m.reached ? '#256f4a' : '#cbd5cf'
+				const fill = m.reached ? '#eaf4ee' : '#ffffff'
+				const textColor = m.reached ? '#171918' : '#8b938e'
+				const subColor = m.reached ? '#256f4a' : '#a1a8a3'
+				return `<line x1="${p.x.toFixed(1)}" y1="${(p.y + 7).toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${botY}" stroke="#eceae2" stroke-width="1.2" stroke-dasharray="3 3"/>` +
+					`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
+					`<text x="${p.x.toFixed(1)}" y="150" text-anchor="middle" fill="${textColor}" font-size="18" font-weight="600" font-family="-apple-system,sans-serif">${m.label}</text>` +
+					`<text x="${p.x.toFixed(1)}" y="169" text-anchor="middle" fill="${subColor}" font-size="14" font-family="-apple-system,sans-serif">${m.sub}</text>`
+			}).join('')
+
+			const tagX = Math.max(82, Math.min(W - 82, curPt.x))
+			const tagY = Math.max(22, curPt.y - 18)
+			const dayTagSvg =
+				`<rect x="${(tagX - 38).toFixed(1)}" y="${(tagY - 14).toFixed(1)}" width="76" height="22" rx="11" fill="#171918"/>` +
+				`<text x="${tagX.toFixed(1)}" y="${(tagY + 2).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="600" font-family="-apple-system,sans-serif">第 ${days} 天</text>`
+
+			const svg =
+				`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">` +
+				`<defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#256f4a" stop-opacity="0.22"/><stop offset="100%" stop-color="#256f4a" stop-opacity="0.02"/></linearGradient></defs>` +
+				`<line x1="${padL}" y1="${botY}" x2="${W - padR}" y2="${botY}" stroke="#eceae2" stroke-width="1.2"/>` +
+				`<path d="${fullD}" fill="none" stroke="#dde2dc" stroke-width="2.6" stroke-dasharray="5 5" stroke-linecap="round"/>` +
+				`<path d="${areaD}" fill="url(#gArea)"/>` +
+				`<path d="${doneD}" fill="none" stroke="#256f4a" stroke-width="3.2" stroke-linecap="round"/>` +
+				nodesSvg +
+				`<circle cx="${curPt.x.toFixed(1)}" cy="${curPt.y.toFixed(1)}" r="10" fill="rgba(37,111,74,0.18)"/>` +
+				`<circle cx="${curPt.x.toFixed(1)}" cy="${curPt.y.toFixed(1)}" r="5.5" fill="#256f4a" stroke="#ffffff" stroke-width="2.4"/>` +
+				dayTagSvg +
+				`</svg>`
+			return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 		},
 		isDefaultRules() {
 			return isDefaultCareRules(this.careRules)
@@ -473,6 +646,9 @@ export default {
 		this.refreshSessionSilently()
 	},
 	onHide() {
+		this.webScanHelpOpen = false
+		this.showLogoutConfirm = false
+		this.showUserProfileSheet = false
 		this.stopNfcSession()
 		// 离开页面时若有待提交的 5 秒缓冲改动，立刻落盘避免丢失
 		if (this.undoVisible) {
@@ -526,23 +702,112 @@ export default {
 			}
 		},
 
-		// ================= 1. 微信一键登录 / 退出 =================
+		// ================= 1. 微信一键登录 / 个人资料 / 退出 =================
 		onAccountTap() {
 			haptics.tapLight()
-			if (this.user) {
-				uni.showModal({
-					title: '退出登录',
-					content: '退出后将清除本机登录会话，已绑定的云端档案和规则重新微信登录后自动恢复，是否继续？',
-					success: async (res) => {
-						if (!res.confirm) return
-						await logoutAccount()
-						this.syncLocalState()
-						uni.showToast({ title: '已退出登录', icon: 'none' })
-					}
-				})
+			if (!this.user) {
+				this.onWechatLogin()
 				return
 			}
-			this.onWechatLogin()
+			if (this.user.isDemo) return
+			this.openUserProfileSheet()
+		},
+		openUserProfileSheet() {
+			this.draftNickname = (this.user && this.user.nickname) || ''
+			this.draftAvatarPreview = this.userAvatarUrl || ''
+			this.draftAvatarDataUrl = undefined
+			this.showUserProfileSheet = true
+		},
+		closeUserProfileSheet() {
+			if (this.savingUserProfile) return
+			this.showUserProfileSheet = false
+		},
+		onNicknameBlur(e) {
+			const val = e && e.detail && e.detail.value
+			if (typeof val === 'string' && val.trim()) {
+				this.draftNickname = val
+			}
+		},
+		onChooseWechatAvatar(e) {
+			const filePath = e && e.detail && e.detail.avatarUrl
+			if (!filePath) return
+			this.draftAvatarPreview = filePath
+			// #ifdef MP-WEIXIN
+			const readAsDataUrl = (targetPath) => {
+				const fs = typeof uni.getFileSystemManager === 'function' ? uni.getFileSystemManager() : null
+				if (!fs || typeof fs.readFile !== 'function') return
+				fs.readFile({
+					filePath: targetPath,
+					encoding: 'base64',
+					success: (res) => {
+						const b64 = String((res && res.data) || '').replace(/\s+/g, '')
+						if (!b64) return
+						if (b64.length > 349528) {
+							uni.showToast({ title: '头像文件过大，请换一张小图', icon: 'none' })
+							return
+						}
+						let format = /\.png(\?|$)/i.test(targetPath)
+							? 'png'
+							: (/\.webp(\?|$)/i.test(targetPath) ? 'webp' : 'jpeg')
+						if (b64.startsWith('iVBORw')) format = 'png'
+						else if (b64.startsWith('/9j/')) format = 'jpeg'
+						else if (b64.startsWith('UklGR')) format = 'webp'
+						this.draftAvatarDataUrl = `data:image/${format};base64,${b64}`
+					},
+					fail: () => {
+						uni.showToast({ title: '读取所选头像失败，请重试', icon: 'none' })
+					}
+				})
+			}
+			if (typeof uni.compressImage === 'function') {
+				uni.compressImage({
+					src: filePath,
+					quality: 75,
+					success: (c) => readAsDataUrl((c && c.tempFilePath) || filePath),
+					fail: () => readAsDataUrl(filePath)
+				})
+			} else {
+				readAsDataUrl(filePath)
+			}
+			// #endif
+		},
+		async saveUserProfile() {
+			if (this.savingUserProfile) return
+			const nickname = String(this.draftNickname || '').trim()
+			if (!nickname) {
+				uni.showToast({ title: '请填写用户昵称', icon: 'none' })
+				return
+			}
+			const payload = { nickname }
+			if (this.draftAvatarDataUrl !== undefined) {
+				payload.avatarDataUrl = this.draftAvatarDataUrl
+			}
+			this.savingUserProfile = true
+			try {
+				await updateUserProfileRemote(payload)
+				this.syncLocalState()
+				this.showUserProfileSheet = false
+				haptics.tapMedium()
+				uni.showToast({ title: '已同步个人资料', icon: 'success' })
+			} catch (e) {
+				uni.showToast({ title: (e && e.message) || '资料更新失败，请重试', icon: 'none', duration: 2200 })
+			} finally {
+				this.savingUserProfile = false
+			}
+		},
+		openLogoutConfirm() {
+			haptics.tapLight()
+			this.showLogoutConfirm = true
+		},
+		closeLogoutConfirm() {
+			this.showLogoutConfirm = false
+		},
+		async confirmLogout() {
+			haptics.tapMedium()
+			this.showLogoutConfirm = false
+			await logoutAccount()
+			this.syncLocalState()
+			uni.showToast({ title: '已退出登录', icon: 'none' })
 		},
 		async onWechatLogin() {
 			if (this.authBusy) return
@@ -848,13 +1113,12 @@ export default {
 .orb-2 { width: 380rpx; height: 380rpx; bottom: 240rpx; left: -120rpx; }
 
 .nav-title-col { display: flex; flex-direction: column; }
-.nav-eyebrow { font-size: 18rpx; letter-spacing: 3rpx; color: var(--muted); font-weight: 600; }
-.nav-title { font-size: 38rpx; font-weight: 700; color: var(--ink); margin-top: 2rpx; }
+.nav-title { font-size: 38rpx; font-weight: 700; color: var(--ink); line-height: 1.15; }
 
 .content {
 	position: relative;
 	z-index: 4;
-	padding: 20rpx 30rpx 0;
+	padding: 10rpx 30rpx 0;
 }
 
 /* 账号卡 */
@@ -862,32 +1126,42 @@ export default {
 	display: flex;
 	align-items: center;
 	gap: 20rpx;
-	padding: 28rpx 26rpx;
+	padding: 26rpx 24rpx;
 }
 .avatar {
 	width: 92rpx;
 	height: 92rpx;
 	border-radius: 50%;
+	overflow: hidden;
 	background: #f0efe9;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
 }
+.avatar-img {
+	width: 100%;
+	height: 100%;
+	display: block;
+}
 .avatar--on {
 	background: linear-gradient(145deg, #2b302d, #171918);
 	box-shadow: 0 10rpx 22rpx rgba(23, 25, 24, 0.22);
 }
+
+/* 统一功能卡片左图标容器（尺寸、圆角、竖向对齐完全一致） */
+.card-ico-box {
+	width: 56rpx;
+	height: 56rpx;
+	border-radius: 18rpx;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
 .account-info { flex: 1; min-width: 0; }
 .account-name-row { display: flex; align-items: center; gap: 10rpx; flex-wrap: wrap; }
 .account-name { font-size: 31rpx; font-weight: 700; color: var(--ink); }
-.auth-badge {
-	font-size: 18rpx;
-	font-weight: 600;
-	padding: 3rpx 12rpx;
-	border-radius: 999rpx;
-}
-.auth-badge--real { color: var(--pine-deep); background: var(--pine-soft); }
 .account-sub { font-size: 21rpx; color: var(--muted); margin-top: 6rpx; line-height: 1.4; }
 .account-btn {
 	font-size: 22rpx;
@@ -901,25 +1175,20 @@ export default {
 
 /* 扫码登录网页端快捷条（仅小程序显示） */
 .web-scan-card {
+	position: relative;
+	z-index: 15;
 	margin-top: 18rpx;
 	padding: 22rpx 24rpx;
 	display: flex;
 	align-items: center;
-	gap: 16rpx;
+	gap: 18rpx;
 }
 .web-scan-ico {
-	width: 60rpx;
-	height: 60rpx;
-	border-radius: 18rpx;
 	background: #f0efe9;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
 }
-.web-scan-body { flex: 1; min-width: 0; }
-.web-scan-title { display: block; font-size: 26rpx; font-weight: 700; color: var(--ink); }
-.web-scan-sub { display: block; font-size: 20rpx; color: var(--muted); margin-top: 4rpx; line-height: 1.4; }
+.web-scan-body { flex: 1; min-width: 0; display: flex; align-items: center; }
+.web-scan-head { display: inline-flex; align-items: center; gap: 8rpx; }
+.web-scan-title { display: block; font-size: 26rpx; font-weight: 700; color: var(--ink); line-height: 28rpx; }
 .web-scan-pill {
 	display: inline-flex;
 	align-items: center;
@@ -969,7 +1238,7 @@ export default {
 }
 
 /* 养成舱绑定卡 */
-.chamber-card { padding: 26rpx; }
+.chamber-card { padding: 24rpx; }
 .chamber-top,
 .chamber-empty {
 	display: flex;
@@ -977,14 +1246,7 @@ export default {
 	gap: 18rpx;
 }
 .chamber-ico {
-	width: 64rpx;
-	height: 64rpx;
-	border-radius: 20rpx;
 	background: #f0efe9;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
 }
 .chamber-ico--on { background: var(--pine-soft); }
 .chamber-meta { flex: 1; min-width: 0; }
@@ -1000,24 +1262,6 @@ export default {
 .tag-real { color: var(--pine-deep); background: var(--pine-soft); }
 .tag-sim { color: var(--amber-deep); background: var(--amber-soft); }
 .chamber-sub { font-size: 22rpx; color: var(--muted); margin-top: 6rpx; display: block; line-height: 1.45; }
-.chamber-nodes {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 10rpx;
-	margin-top: 18rpx;
-}
-.node-pill {
-	font-size: 20rpx;
-	color: var(--ink-2);
-	background: #f4f2ec;
-	padding: 6rpx 16rpx;
-	border-radius: 999rpx;
-}
-.node-pill--hub {
-	color: var(--pine-deep);
-	background: var(--pine-soft);
-	font-weight: 600;
-}
 .chamber-foot {
 	display: flex;
 	align-items: center;
@@ -1042,24 +1286,26 @@ export default {
 }
 
 /* 植物档案卡 */
-.profile-card { padding: 28rpx 26rpx; }
+.profile-card { padding: 26rpx 24rpx; }
 .profile-top {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 16rpx;
 }
-.profile-name-row { display: flex; align-items: baseline; gap: 14rpx; }
-.profile-name { font-size: 34rpx; font-weight: 700; color: var(--ink); }
+.profile-identity { flex: 1; min-width: 0; }
+.profile-name-row { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
+.profile-name { font-size: 34rpx; font-weight: 700; color: var(--ink); line-height: 1.25; }
 .profile-species {
-	font-size: 22rpx;
+	font-size: 34rpx;
+	line-height: 1.25;
 	color: var(--jade-deep);
 	background: var(--jade-soft);
-	padding: 3rpx 14rpx;
+	padding: 4rpx 18rpx;
 	border-radius: 999rpx;
 	font-weight: 600;
 }
-.profile-days { font-size: 23rpx; color: var(--muted); margin-top: 8rpx; }
+.profile-days { font-size: 23rpx; color: var(--muted); margin-top: 10rpx; }
 .rename-pill {
 	display: inline-flex;
 	align-items: center;
@@ -1073,46 +1319,46 @@ export default {
 	color: var(--jade-deep);
 	flex-shrink: 0;
 }
-.stage-bar {
-	display: flex;
-	align-items: center;
-	margin-top: 26rpx;
-	padding-top: 22rpx;
+.growth-box {
+	margin-top: 22rpx;
+	padding-top: 18rpx;
 	border-top: 1rpx solid var(--line);
 }
-.stage-step {
-	font-size: 22rpx;
-	font-weight: 600;
-	color: var(--muted);
-	padding: 6rpx 18rpx;
-	border-radius: 999rpx;
-	background: #f2f1ec;
+.growth-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12rpx;
+	margin-bottom: 10rpx;
 }
-.stage-step.reached { color: var(--jade-deep); background: var(--jade-soft); }
-.stage-step.current { background: var(--ink); color: #ffffff; }
-.stage-line { flex: 1; height: 4rpx; background: #eae8e0; margin: 0 8rpx; border-radius: 4rpx; }
-.stage-line.filled { background: var(--ink); }
+.growth-title {
+	font-size: 23rpx;
+	font-weight: 700;
+	color: var(--ink-2);
+}
+.growth-milestone {
+	font-size: 20rpx;
+	font-weight: 600;
+	color: var(--pine-deep);
+}
+.growth-svg {
+	width: 100%;
+	display: block;
+}
 
 /* 守护规则 & 偏好卡片 */
-.group-card { padding: 8rpx 26rpx; }
+.group-card { padding: 8rpx 24rpx; }
 .guard-intro {
 	display: flex;
-	align-items: flex-start;
-	gap: 16rpx;
-	padding: 20rpx 0 22rpx;
+	align-items: center;
+	gap: 18rpx;
+	padding: 18rpx 0;
 	border-bottom: 1rpx solid var(--line);
 }
 .guard-shield {
-	width: 52rpx;
-	height: 52rpx;
-	border-radius: 16rpx;
 	background: var(--jade-soft);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
 }
-.guard-desc { font-size: 22rpx; color: var(--ink-2); line-height: 1.55; }
+.guard-desc { font-size: 22rpx; color: var(--ink-2); line-height: 1.45; }
 .rule-row {
 	display: flex;
 	align-items: center;
@@ -1135,10 +1381,6 @@ export default {
 	padding: 6rpx 18rpx;
 	border-radius: 999rpx;
 }
-.rule-val.is-custom {
-	color: var(--cobalt-deep);
-	background: var(--cobalt-soft);
-}
 
 .pref-row {
 	display: flex;
@@ -1156,19 +1398,100 @@ export default {
 /* 低调极客实验室入口 */
 .lab-entry { display: flex; align-items: center; gap: 18rpx; padding: 24rpx; }
 .lab-ico {
-	width: 60rpx;
-	height: 60rpx;
-	border-radius: 18rpx;
 	background: rgba(75, 100, 86, 0.1);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
 }
 .lab-body { flex: 1; min-width: 0; }
 .lab-title { font-size: 27rpx; font-weight: 600; color: var(--ink); }
 .lab-sub { font-size: 21rpx; color: var(--muted); margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.footer { text-align: center; font-size: 21rpx; color: var(--faint); margin: 36rpx 0 12rpx; letter-spacing: 2rpx; }
+.mp-profile-avatar-row {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12rpx;
+	margin-top: 24rpx;
+}
+.mp-avatar-picker {
+	width: 128rpx;
+	height: 128rpx;
+	padding: 0;
+	margin: 0;
+	border-radius: 50%;
+	overflow: hidden;
+	background: linear-gradient(145deg, #2b302d, #171918);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border: none;
+}
+.mp-avatar-picker::after { border: none; }
+.mp-avatar-img,
+.mp-avatar-placeholder {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.mp-avatar-tip {
+	font-size: 21rpx;
+	color: var(--muted);
+}
+.logout-zone {
+	margin-top: 32rpx;
+}
+.logout-btn {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 24rpx 32rpx;
+	border-radius: 999rpx;
+	background: linear-gradient(145deg, #e5484d 0%, #cf2e33 100%);
+	color: #ffffff;
+	font-size: 27rpx;
+	font-weight: 600;
+	text-align: center;
+	box-shadow: 0 12rpx 24rpx rgba(207, 46, 51, 0.2);
+}
+.footer { text-align: center; font-size: 21rpx; color: var(--faint); margin: 28rpx 0 12rpx; letter-spacing: 2rpx; }
+
+.confirm-mask {
+	align-items: center;
+}
+.confirm-dialog {
+	width: 100%;
+	max-width: 580rpx;
+	border-radius: 36rpx;
+	padding: 36rpx 32rpx 30rpx;
+	box-sizing: border-box;
+	text-align: center;
+}
+.confirm-title {
+	display: block;
+	font-size: 32rpx;
+	font-weight: 700;
+	color: var(--ink);
+}
+.confirm-desc {
+	display: block;
+	margin-top: 12rpx;
+	font-size: 23rpx;
+	color: var(--muted);
+	line-height: 1.5;
+}
+.confirm-actions {
+	display: flex;
+	gap: 16rpx;
+	margin-top: 30rpx;
+}
+.confirm-actions .btn {
+	flex: 1;
+	padding: 20rpx 24rpx;
+	font-size: 26rpx;
+}
+.btn--soft-gray {
+	background: #efeee8;
+	color: #535a56;
+	border: 1rpx solid var(--line);
+}
 
 /* 通用底部抽屉 */
 .sheet-mask {
@@ -1266,6 +1589,35 @@ export default {
 	border: 1rpx solid var(--line);
 	font-size: 26rpx;
 	color: var(--ink);
+}
+.species-presets {
+	margin-top: 14rpx;
+}
+.species-presets-label {
+	display: block;
+	font-size: 19rpx;
+	color: var(--faint);
+	margin-bottom: 10rpx;
+}
+.species-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10rpx;
+}
+.species-chip {
+	padding: 8rpx 18rpx;
+	border-radius: 999rpx;
+	background: #f4f2ec;
+	border: 1rpx solid var(--line);
+	font-size: 21rpx;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+.species-chip.active {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: #ffffff;
+	font-weight: 600;
 }
 
 /* 规则步进微调器 */

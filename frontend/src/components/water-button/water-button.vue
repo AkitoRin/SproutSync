@@ -31,16 +31,17 @@ export default {
 		enabled: { type: Boolean, default: true },
 		reason: { type: String, default: '' },
 		busy: { type: Boolean, default: false },
+		busyText: { type: String, default: '正在浇水…' },
 		plantName: { type: String, default: '沐芽' }
 	},
 	computed: {
 		labelText() {
-			if (this.busy) return '正在浇水…'
+			if (this.busy) return this.busyText
 			if (!this.enabled) return '暂不可浇水'
 			return `给${this.plantName}浇水`
 		},
 		ariaText() {
-			if (this.busy) return '浇水进行中'
+			if (this.busy) return this.busyText
 			return this.enabled ? `给${this.plantName}浇水` : this.reason
 		}
 	},

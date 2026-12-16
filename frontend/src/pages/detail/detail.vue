@@ -8,7 +8,6 @@
 
 		<top-bar>
 			<view class="nav-title-col">
-				<text class="nav-eyebrow">AUDIT &amp; JOURNAL</text>
 				<text class="nav-title">{{ plant.name }}的成长记录</text>
 			</view>
 		</top-bar>
@@ -260,13 +259,12 @@ export default {
 .orb-1 { width: 380rpx; height: 380rpx; top: -110rpx; right: -120rpx; }
 
 .nav-title-col { display: flex; flex-direction: column; }
-.nav-eyebrow { font-size: 18rpx; letter-spacing: 3rpx; color: var(--muted); font-weight: 600; }
-.nav-title { font-size: 38rpx; font-weight: 700; color: var(--ink); margin-top: 2rpx; }
+.nav-title { font-size: 38rpx; font-weight: 700; color: var(--ink); line-height: 1.15; }
 
 .content {
 	position: relative;
 	z-index: 4;
-	padding: 20rpx 30rpx 0;
+	padding: 10rpx 30rpx 0;
 }
 
 .section-head {

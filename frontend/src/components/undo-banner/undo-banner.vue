@@ -2,7 +2,7 @@
 	<view v-if="visible" class="undo-wrap" :style="{ top: topOffset }">
 		<view class="undo-pill" :key="bannerKey">
 			<view class="undo-main">
-				<view class="undo-dot"></view>
+				<view class="undo-dot" :style="{ animationDuration: durationMs + 'ms' }"></view>
 				<text class="undo-text">{{ message }}</text>
 				<view class="undo-actions">
 					<text class="undo-btn undo-btn--confirm" @click="$emit('confirm')">确认</text>
@@ -20,6 +20,8 @@
 </template>
 
 <script>
+import { getNavMetrics } from '@/utils/profile.js'
+
 export default {
 	name: 'undo-banner',
 	props: {
@@ -30,29 +32,22 @@ export default {
 	},
 	data() {
 		return {
-			statusBarHeight: 24
+			metrics: { statusBarHeight: 24, navHeight: 44, rightSafePx: 16 }
 		}
 	},
 	computed: {
 		topOffset() {
 			// #ifdef MP-WEIXIN
-			return (this.statusBarHeight + 10) + 'px'
+			return (this.metrics.statusBarHeight + this.metrics.navHeight + 8) + 'px'
 			// #endif
 			// #ifdef H5
 			return '74px'
 			// #endif
-			return 'calc(18rpx + env(safe-area-inset-top))'
+			return 'calc(112rpx + env(safe-area-inset-top))'
 		}
 	},
 	mounted() {
-		try {
-			const info = typeof uni.getWindowInfo === 'function'
-				? uni.getWindowInfo()
-				: uni.getSystemInfoSync()
-			if (info && info.statusBarHeight) {
-				this.statusBarHeight = info.statusBarHeight
-			}
-		} catch (e) {}
+		this.metrics = getNavMetrics()
 	}
 }
 </script>
@@ -74,16 +69,16 @@ export default {
 	max-width: 680rpx;
 	border-radius: 26rpx;
 	overflow: hidden;
-	background: rgba(24, 27, 25, 0.94);
+	background: rgba(235, 243, 254, 0.96);
 	backdrop-filter: blur(20px) saturate(160%);
 	-webkit-backdrop-filter: blur(20px) saturate(160%);
-	border: 1rpx solid rgba(255, 255, 255, 0.14);
-	box-shadow: 0 18rpx 42rpx rgba(14, 18, 16, 0.28);
+	border: 1rpx solid rgba(10, 102, 214, 0.16);
+	box-shadow: 0 14rpx 34rpx rgba(10, 48, 102, 0.12);
 	animation: undo-drop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes undo-drop {
-	0% { transform: translateY(-24rpx) scale(0.96); opacity: 0; }
+	0% { transform: translateY(-20rpx) scale(0.96); opacity: 0; }
 	100% { transform: translateY(0) scale(1); opacity: 1; }
 }
 
@@ -91,22 +86,30 @@ export default {
 	display: flex;
 	align-items: center;
 	gap: 14rpx;
-	padding: 22rpx 24rpx 18rpx;
+	padding: 20rpx 22rpx 16rpx;
 }
 
 .undo-dot {
 	width: 14rpx;
 	height: 14rpx;
 	border-radius: 50%;
-	background: #4ade80;
+	background: #22c55e;
 	flex-shrink: 0;
+	animation-name: undo-dot-warn;
+	animation-timing-function: linear;
+	animation-fill-mode: forwards;
+}
+
+@keyframes undo-dot-warn {
+	0%, 45% { background-color: #22c55e; }
+	78%, 100% { background-color: #f59e0b; }
 }
 
 .undo-text {
 	flex: 1;
 	font-size: 25rpx;
 	font-weight: 600;
-	color: #ffffff;
+	color: #0d2b52;
 	line-height: 1.35;
 }
 
@@ -125,25 +128,26 @@ export default {
 }
 
 .undo-btn--confirm {
-	color: rgba(255, 255, 255, 0.78);
-	background: rgba(255, 255, 255, 0.1);
+	color: #084da3;
+	background: rgba(255, 255, 255, 0.9);
+	border: 1rpx solid rgba(10, 102, 214, 0.16);
 }
 
 .undo-btn--revert {
-	color: #171918;
-	background: #fbbf24;
+	color: #ffffff;
+	background: #171918;
 }
 
 .undo-track {
 	width: 100%;
 	height: 6rpx;
-	background: rgba(255, 255, 255, 0.12);
+	background: rgba(10, 102, 214, 0.12);
 }
 
 .undo-bar {
 	width: 100%;
 	height: 100%;
-	background: linear-gradient(90deg, #4ade80 0%, #fbbf24 100%);
+	background-color: #22c55e;
 	transform-origin: left center;
 	animation-name: undo-drain;
 	animation-timing-function: linear;
@@ -151,8 +155,10 @@ export default {
 }
 
 @keyframes undo-drain {
-	0% { transform: scaleX(1); }
-	100% { transform: scaleX(0); }
+	0% { transform: scaleX(1); background-color: #22c55e; }
+	45% { transform: scaleX(0.55); background-color: #22c55e; }
+	78% { transform: scaleX(0.22); background-color: #f59e0b; }
+	100% { transform: scaleX(0); background-color: #f59e0b; }
 }
 
 /* #ifdef H5 */
@@ -170,7 +176,7 @@ export default {
 		max-width: 460px;
 		border-radius: 14px;
 		border-width: 1px;
-		box-shadow: 0 12px 32px rgba(14, 18, 16, 0.24);
+		box-shadow: 0 12px 32px rgba(10, 48, 102, 0.14);
 	}
 	.undo-main {
 		gap: 10px;

@@ -35,6 +35,16 @@
 				</view>
 			</view>
 
+			<button
+				v-if="!showMpOnboardingGate && candidateNodes.length"
+				class="guard-ribbon reboot-ribbon"
+				:disabled="confirmingSessions"
+				@click="onConfirmOnlineSessions"
+			>
+				<ui-icon name="refresh" :size="30" color="#09645b" />
+				<text class="guard-text">{{ confirmingSessions ? '正在确认开发板新会话…' : candidateBannerText }}</text>
+			</button>
+
 			<view
 				v-if="offlineBannerText && !showMpOnboardingGate"
 				class="guard-ribbon offline-ribbon glass-card"
@@ -45,17 +55,17 @@
 				<ui-icon v-if="liveError" name="chevron" :size="22" color="#80532e" />
 			</view>
 
-			<!-- 未绑定养成舱轻量引导条（不阻挡预览，点击直达绑定板 B） -->
+			<!-- 未绑定养成舱轻量引导条（不阻挡预览，点击直达绑定页） -->
 			<view v-if="!boundChamber" class="bind-hint glass-card" hover-class="btn-press" @click="goBindChamber">
 				<view class="bind-hint-ico">
-					<ui-icon name="nfc" :size="26" color="#256f4a" />
+					<ui-icon name="chamber" :size="26" color="#256f4a" />
 				</view>
-				<text class="bind-hint-text">尚未绑定养成舱 · 轻触通过 NFC / 设备码绑定控制板 B</text>
+				<text class="bind-hint-text">尚未绑定养成舱 · 轻触绑定我的养成舱</text>
 				<ui-icon name="chevron" :size="22" color="#9ba3aa" />
 			</view>
 
 			<!-- 开盖 / 安全保护提示条 -->
-			<view v-if="guardBannerText" class="guard-ribbon glass-card">
+			<view v-if="!showMpOnboardingGate && guardBannerText" class="guard-ribbon glass-card">
 				<view class="guard-icon">
 					<ui-icon name="shield" :size="30" color="#c85a32" />
 				</view>
@@ -171,13 +181,14 @@
 						:enabled="waterBtn.enabled"
 						:reason="waterBtn.reason"
 						:busy="waterPhase === 'WAITING' || waterPhase === 'DONE'"
+						:busy-text="isRealMode ? waterBusyText : '正在浇水…'"
 						:plant-name="plant.name"
 						@water="onWater"
 					/>
 				</view>
 				<view
 					class="light-toggle glass-card"
-					:class="{ 'is-on': effectiveLightOn }"
+					:class="{ 'is-on': effectiveLightOn, 'is-busy': lightBusy }"
 					hover-class="btn-press"
 					@click="onToggleLight"
 				>
@@ -187,7 +198,7 @@
 						:color="effectiveLightOn ? '#a35404' : '#171918'"
 						:stroke-width="2"
 					/>
-					<text class="light-label">{{ effectiveLightOn ? '补光中' : '补光' }}</text>
+					<text class="light-label">{{ lightBusy ? '同步中…' : effectiveLightOn ? '补光中' : '补光' }}</text>
 				</view>
 			</view>
 			<view v-if="!waterBtn.enabled && waterBtn.reason" class="action-hint">
@@ -253,14 +264,15 @@
 		</view>
 
 		<!-- 底部上拉浇水确认抽屉 -->
-		<view v-if="!isRealMode && waterPhase === 'CONFIRMING'" class="sheet-mask" @click="onWaterCancel">
+		<view v-if="!showMpOnboardingGate && waterPhase === 'CONFIRMING'" class="sheet-mask" @click="onWaterCancel">
 			<view class="sheet-panel glass-card glass-card--strong" @click.stop="onDialogTap">
 				<view class="sheet-handle"></view>
 				<view class="sheet-orb">
 					<ui-icon name="drop" :size="50" color="#0a66d6" :stroke-width="2" />
 				</view>
 				<view class="sheet-title">给{{ plant.name }}浇一次水吗？</view>
-				<view class="sheet-desc">演示定量浇水与冷却守护流程。</view>
+				<view v-if="isRealMode" class="sheet-desc">将向主控板 B 下发定量浇水指令（泵灯自动互斥，B 板本地 ≤3 秒硬限时与冷却保护）。</view>
+				<view v-else class="sheet-desc">演示定量浇水与冷却守护流程。</view>
 				<view class="sheet-actions">
 					<view class="btn btn--ghost" hover-class="btn-press" @click="onWaterCancel">先等等</view>
 					<view class="btn btn--primary" hover-class="btn-press" @click="onWaterConfirm">好呀，浇水</view>
@@ -280,11 +292,6 @@
 						<view class="mp-step-pill" :class="{ active: !mpUser, done: !!mpUser }">1. 微信登录</view>
 						<view class="mp-step-sep"></view>
 						<view class="mp-step-pill" :class="{ active: !!mpUser && !boundChamber }">2. 绑定板 B</view>
-					</view>
-
-					<view v-if="offlineBannerText" class="guard-ribbon offline-ribbon glass-card" @click="onOfflineBannerTap">
-						<text class="guard-text">{{ offlineBannerText }}</text>
-						<ui-icon v-if="liveError" name="chevron" :size="22" color="#80532e" />
 					</view>
 
 					<!-- 步骤 1：未登录 -->
@@ -396,8 +403,20 @@ import {
 	bindChamberRemote,
 	startBoardBNfcScan,
 	showUnregisteredNfcUid,
-	scanChamberQrCode
+	scanChamberQrCode,
+	confirmOnlineDeviceSessions,
+	issueLightCommand,
+	issueWaterCommand
 } from '@/api/account.js'
+import {
+	canOperateBoardB,
+	formatSessionConfirmation,
+	formatCommandReceipt,
+	formatCommandStatus,
+	formatHardwareError,
+	isCommandInProgress,
+	waitForCommandReceipt
+} from '@/utils/hardware.js'
 
 // #ifdef H5
 import WebLanding from '@/components/web-landing/web-landing.vue'
@@ -435,12 +454,14 @@ export default {
 			anim: 'none',
 			daysText: '',
 			waterPhase: state.WATER_FSM.IDLE,
-			waterBtn: state.deriveWaterButton(sensor, 'maint'),
+			waterBusyText: '',
 			manualState: '',
 			sensorOverride: {},
 			reduceMotion: false,
 			tilted: false,
 			localLightPreview: false,
+			lightBusy: false,
+			confirmingSessions: false,
 			weather: getLastLiveWeather() || {
 				type: 'cloudy',
 				label: '待更新',
@@ -490,18 +511,43 @@ export default {
 		isRealMode() {
 			return this.dataMode === 'real'
 		},
+		canOperateHardware() {
+			return this.isRealMode && canOperateBoardB(this.mpUser, this.boundChamber)
+		},
+		candidateNodes() {
+			return this.isRealMode ? (this.liveOverview?.candidateNodes || []) : []
+		},
+		candidateBannerText() {
+			return `检测到板 ${this.candidateNodes.join('、')} 已重新上电 · 点此一键确认恢复实时连接`
+		},
+		onlineB() {
+			return this.liveOverview?.nodes.B.online === true
+		},
+		waterBtn() {
+			if (this.isRealMode && !this.canOperateHardware) {
+				return { enabled: false, reason: '请登录并绑定实机控制板 B' }
+			}
+			if (this.isRealMode && !this.onlineB && this.candidateNodes.includes('B')) {
+				return { enabled: false, reason: '请先确认控制板 B 的新会话' }
+			}
+			return state.deriveWaterButton(this.sensor, this.stateKey, {
+				isRealMode: this.isRealMode,
+				onlineB: this.onlineB
+			})
+		},
 		sourceBadgeText() {
 			if (!this.isRealMode) return '演示'
 			if (this.liveError) return '断连'
 			if (!this.liveOverview) return '连接中'
 			const { onlineCount } = this.liveOverview
+			if (this.candidateNodes.length) return '会话待确认'
 			if (onlineCount === 0) return '设备离线'
 			return onlineCount === 3 ? '实时' : `${onlineCount}/3 在线`
 		},
 		offlineBannerText() {
-			if (!this.isRealMode) return ''
+			if (!this.isRealMode || this.showMpOnboardingGate) return ''
 			if (this.liveError) return '暂未连上后端服务，请检查网络或切换服务地址'
-			const offlineNodes = this.liveOverview?.offlineNodes || []
+			const offlineNodes = (this.liveOverview?.offlineNodes || []).filter((id) => !this.candidateNodes.includes(id))
 			if (offlineNodes.length === 3) return '板 A / B / C 当前均未上电或已离线，暂不展示过时读数'
 			if (offlineNodes.length) return `板 ${offlineNodes.join('、')} 当前未上电或已离线，对应监测项已暂停展示`
 			return ''
@@ -529,30 +575,34 @@ export default {
 			)
 		},
 		guardBannerText() {
-			if (this.isRealMode) {
-				const potTilt = this.sensor.potTilt
-				if (!this.liveError && potTilt?.state === 'TIPPED') return 'C 板检测到花盆倾倒，请检查花盆'
-				if (potTilt?.reportedState === 'TIPPED') return '上次报告花盆倾倒，当前姿态待确认'
-			}
 			const dev = state.deriveDeviceState(this.sensor)
-			if (dev.coverState === 'OPEN') return '舱盖正打开，已贴心锁定水泵，放心整理植物吧'
-			if (dev.coverState === 'UNKNOWN') {
-				return this.isRealMode
-					? '舱盖状态待确认，安全保护已自动暂停浇水'
-					: '舱盖状态未知，保守安全保护生效中'
+			if (this.isRealMode) {
+				const { potTilt, faultCode } = this.sensor
+				if (faultCode === 'MANUAL_STOP') return '紧急停机锁定中，请在实验室解除急停'
+				if (faultCode === 'POT_TIPPED' || potTilt?.state === 'TIPPED') return '检测到花盆倾倒，保护已生效，请检查花盆'
+				if (dev.coverState === 'OPEN') return '舱盖正打开，已锁定水泵'
+				if (dev.safetyMode === 'MAINT') return '控制板 B 处于维护保护，已暂停浇水'
+				if (dev.safetyMode === 'FAULT') return '养成舱进入故障保护，已暂停执行器动作'
+				if (potTilt?.reportedState === 'TIPPED') return '上次报告花盆倾倒，当前姿态待确认'
+				return ''
 			}
+			if (dev.coverState === 'OPEN') return '舱盖正打开，已贴心锁定水泵，放心整理植物吧'
+			if (dev.coverState === 'UNKNOWN') return '舱盖状态未知，保守安全保护生效中'
 			if (dev.safetyMode === 'FAULT') return '养成舱进入故障保护，已暂停执行器动作'
 			return ''
 		},
 		boardAOfflineLabel() {
 			const node = this.liveOverview?.nodes.A
+			if (this.candidateNodes.includes('A')) return '会话待确认'
 			return this.isRealMode && !node?.online ? format.offlineNodeLabel('A', node) : ''
 		},
 		boardCOfflineLabel() {
 			const node = this.liveOverview?.nodes.C
+			if (this.candidateNodes.includes('C')) return '会话待确认'
 			return this.isRealMode && !node?.online ? format.offlineNodeLabel('C', node) : ''
 		},
 		boardASubText() {
+			if (this.candidateNodes.includes('A')) return '请确认板 A 的新会话'
 			return this.liveOverview ? '板 A 未上电或已离线' : '暂未获取板 A 读数'
 		},
 		effectiveLux() {
@@ -640,29 +690,35 @@ export default {
 			if (this.boardCOfflineLabel) return this.boardCOfflineLabel
 			if (this.sensor.coverState === 'CLOSED') return '已守护'
 			if (this.sensor.coverState === 'OPEN') return '开盖中'
+			if (this.isRealMode) return this.sensor.potTilt?.state === 'TIPPED' ? '倾倒保护' : '姿态监测'
 			return '待确认'
 		},
 		coverDisplay() {
 			if (this.boardCOfflineLabel) return '—'
 			if (this.sensor.coverState === 'CLOSED') return '舱盖合好'
 			if (this.sensor.coverState === 'OPEN') return '开盖照料'
+			if (this.isRealMode) return '单盆守护'
 			return '状态待确认'
 		},
 		coverSubText() {
 			if (this.boardCOfflineLabel) {
-				return this.liveOverview ? '板 C 未上电或已离线，已锁定安全保护' : '舱盖待确认，已锁定安全保护'
+				if (this.candidateNodes.includes('C')) return '请确认板 C 的新会话'
+				return this.liveOverview ? '板 C 未上电或已离线' : '暂未获取板 C 姿态'
 			}
 			if (this.sensor.pitchDeg != null) {
 				const r = this.sensor.rollDeg != null ? ` / ${Number(this.sensor.rollDeg).toFixed(1)}°` : ''
 				return `倾角 ${Number(this.sensor.pitchDeg).toFixed(1)}°${r}`
 			}
-			return this.sensor.coverState === 'UNKNOWN' ? '舱盖待确认，已锁定安全保护' : '暂无有效倾角读数'
+			return !this.isRealMode && this.sensor.coverState === 'UNKNOWN'
+				? '舱盖待确认，已锁定安全保护'
+				: '暂无有效倾角读数'
 		}
 	},
 	// #ifndef H5
 	onLoad() {
 		this._timers = []
 		this._pollTimer = null
+		this._hardwareEpoch = 0
 		this._lastPetLineAt = 0
 		this.hideNativeTab()
 	},
@@ -692,6 +748,7 @@ export default {
 	},
 	onUnload() {
 		this._pageVisible = false
+		this._hardwareEpoch += 1
 		this.stopAutoRefresh()
 		this.stopGateNfc()
 		if (this._timers) {
@@ -716,8 +773,7 @@ export default {
 		},
 		syncAll() {
 			this.plant = profile.getProfile()
-			this.mpUser = getCachedUser()
-			this.boundChamber = getCachedChamber()
+			this.syncCachedBinding()
 			this.careRules = getLocalCareRules().values
 			const curPrefs = profile.getConnectionPrefs()
 			this.gateBaseUrl = curPrefs.baseUrl
@@ -725,12 +781,11 @@ export default {
 			if (getAuthToken()) {
 				syncSessionFromServer().then((res) => {
 					if (!res) return
-					this.mpUser = getCachedUser()
-					this.boundChamber = getCachedChamber()
+					this.syncCachedBinding()
 					this.plant = profile.getProfile()
 					this.careRules = getLocalCareRules().values
 					this.syncBoundDataMode()
-				}).catch(() => {})
+				}).catch(() => this.syncCachedBinding())
 			}
 			const savedLoc = getSavedLocation()
 			if (savedLoc && Array.isArray(savedLoc.region) && savedLoc.region.length === 3) {
@@ -740,10 +795,16 @@ export default {
 			this.loadWeather()
 			this.syncBoundDataMode(true, curPrefs)
 		},
+		syncCachedBinding() {
+			const token = getAuthToken()
+			this.mpUser = token ? getCachedUser() : null
+			this.boundChamber = token ? getCachedChamber() : null
+		},
 		syncBoundDataMode(refresh = false, prefs = profile.getConnectionPrefs()) {
 			const changed = this.dataMode !== prefs.dataMode || this._liveBaseUrl !== prefs.baseUrl
 			if (!refresh && !changed) return
 			if (changed) {
+				this._hardwareEpoch += 1
 				this._liveRequest = null
 				this.liveOverview = null
 				this.liveError = ''
@@ -751,6 +812,8 @@ export default {
 				this.aiWhisperRemote = ''
 				this.aiDegraded = true
 				this.localLightPreview = false
+				this.lightBusy = false
+				this.confirmingSessions = false
 				this.tilted = false
 				this.waterPhase = state.WATER_FSM.IDLE
 				this.anim = 'none'
@@ -803,8 +866,8 @@ export default {
 			this.aiDegraded = !!res.degraded
 			this.aiWhisperRemote = res.degraded ? '' : res.whisper
 		},
-		async refreshLiveData(showFeedback) {
-			if (!this.isRealMode || this.liveLoading) return
+		async refreshLiveData(showFeedback, force = false) {
+			if (!this.isRealMode || (this.liveLoading && !force)) return
 			const request = {}
 			this._liveRequest = request
 			this.liveLoading = true
@@ -946,16 +1009,7 @@ export default {
 				sensor = mock.getSnapshot(sensorOnly).sensor
 			}
 
-			const stateKey = state.derivePlantState(sensor, this.isRealMode ? '' : this.manualState)
-			let btn = state.deriveWaterButton(sensor, stateKey)
-			if (this.isRealMode) {
-				const unavailable = this.liveOverview?.offlineNodes.filter((id) => id === 'B' || id === 'C') || []
-				if (unavailable.length) {
-					btn.reason = `板 ${unavailable.join('、')} 未上电或已离线，已暂停浇水`
-				} else if (btn.enabled) {
-					btn = { ...btn, enabled: false, reason: '小程序暂未接入实机手动浇水' }
-				}
-			}
+			const stateKey = state.derivePlantState(sensor, this.isRealMode ? '' : this.manualState, { isRealMode: this.isRealMode })
 			const pres = state.getPresentation(stateKey)
 
 			this.sensor = sensor
@@ -964,7 +1018,6 @@ export default {
 			if (this.anim === 'none' && !this.tilted) {
 				this.bubbleText = pres.bubble
 			}
-			this.waterBtn = btn
 			this.daysText = format.daysText(this.plant.daysTogether)
 			uni.setStorageSync('sproutsync_active_snapshot', {
 				sensor,
@@ -989,6 +1042,32 @@ export default {
 		onOfflineBannerTap() {
 			if (this.liveError) this.onPetLongPress()
 		},
+		async onConfirmOnlineSessions() {
+			if (this.confirmingSessions || !this.candidateNodes.length) return
+			if (!this.canOperateHardware || !getAuthToken()) {
+				uni.showToast({ title: '请登录并绑定实机控制板 B', icon: 'none' })
+				return
+			}
+			const epoch = this._hardwareEpoch
+			this.confirmingSessions = true
+			try {
+				const res = await confirmOnlineDeviceSessions()
+				if (epoch !== this._hardwareEpoch) return
+				if (this._pageVisible) {
+					uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+				}
+				this.refreshLiveData(false, true)
+			} catch (error) {
+				if (epoch === this._hardwareEpoch && this._pageVisible) {
+					uni.showToast({ title: formatHardwareError(error, '确认新会话失败'), icon: 'none' })
+				}
+			} finally {
+				if (epoch === this._hardwareEpoch) {
+					this.syncCachedBinding()
+					this.confirmingSessions = false
+				}
+			}
+		},
 		onPetTap() {
 			if (this.tilted) { this.onStraighten(); return }
 			if (this.waterPhase === state.WATER_FSM.WAITING) return
@@ -1007,10 +1086,39 @@ export default {
 			haptics.tapMedium()
 			uni.navigateTo({ url: '/pages/debug/debug' })
 		},
-		onToggleLight() {
+		async onToggleLight() {
 			haptics.tapMedium()
 			if (this.isRealMode) {
-				uni.showToast({ title: '实机补光由控制板管理', icon: 'none' })
+				if (this.lightBusy) return
+				if (!this.canOperateHardware || !getAuthToken()) {
+					uni.showToast({ title: '请登录并绑定实机控制板 B', icon: 'none' })
+					return
+				}
+				const lightOn = !this.effectiveLightOn
+				const epoch = this._hardwareEpoch
+				const isCurrent = () => epoch === this._hardwareEpoch
+				this.lightBusy = true
+				try {
+					const first = await issueLightCommand({ lightOn, origin: 'MP' })
+					if (!isCurrent()) return
+					const receipt = await waitForCommandReceipt(first, isCurrent)
+					if (isCurrent() && this._pageVisible) {
+						const title = receipt.status === 'completed'
+							? (lightOn ? '实机补光已开启' : '实机补光已关闭')
+							: formatCommandReceipt(receipt)
+						uni.showToast({ title, icon: 'none', duration: 2200 })
+					}
+				} catch (error) {
+					if (isCurrent() && this._pageVisible) {
+						uni.showToast({ title: formatHardwareError(error, '补光指令未确认'), icon: 'none', duration: 2400 })
+					}
+				} finally {
+					if (isCurrent()) {
+						this.syncCachedBinding()
+						this.lightBusy = false
+						this.refreshLiveData(false, true)
+					}
+				}
 				return
 			}
 			this.localLightPreview = !this.localLightPreview
@@ -1040,12 +1148,17 @@ export default {
 		onDialogTap() {},
 		onWaterConfirm() {
 			if (!state.canTransition(this.waterPhase, state.WATER_FSM.WAITING)) return
-			if (this.isRealMode || !this.waterBtn.enabled) {
+			if (!this.waterBtn.enabled || (this.isRealMode && !getAuthToken())) {
 				this.onWaterCancel()
+				if (this.isRealMode) uni.showToast({ title: this.waterBtn.reason || '请重新登录', icon: 'none' })
 				return
 			}
 			haptics.tapMedium()
 			this.waterPhase = state.WATER_FSM.WAITING
+			if (this.isRealMode) {
+				this.waterForReal()
+				return
+			}
 			this.anim = 'water'
 			this.bubbleText = '咕噜咕噜… 好清甜的水！'
 
@@ -1066,6 +1179,55 @@ export default {
 					}
 				}, state.WATER_DONE_MS)
 			}, state.WATER_WAIT_MS)
+		},
+		async waterForReal() {
+			const epoch = this._hardwareEpoch
+			const isCurrent = () => epoch === this._hardwareEpoch
+			this.waterBusyText = '正在下发浇水指令…'
+			try {
+				let receipt = await issueWaterCommand({ origin: 'MP' })
+				if (!isCurrent()) return
+				if (isCommandInProgress(receipt)) {
+					this.anim = 'water'
+					this.waterBusyText = formatCommandStatus(receipt.status)
+					this.bubbleText = this.waterBusyText
+					this.refreshLiveData(false, true)
+					receipt = await waitForCommandReceipt(receipt, isCurrent)
+				}
+				if (!isCurrent()) return
+				this.anim = 'none'
+				if (receipt.status === 'completed') {
+					this.waterPhase = state.WATER_FSM.DONE
+					this.waterBusyText = '已完成浇水'
+					this.bubbleText = '喝饱啦，谢谢你照顾我～'
+					const duration = receipt.actualDurationMs ? `${(receipt.actualDurationMs / 1000).toFixed(1)} 秒` : '定量完成'
+					if (this._pageVisible) {
+						uni.showToast({ title: `已完成实机浇水（${duration}）`, icon: 'none', duration: 2200 })
+					}
+					this.later(() => {
+						if (isCurrent() && this.waterPhase === state.WATER_FSM.DONE) this.waterPhase = state.WATER_FSM.IDLE
+					}, state.WATER_DONE_MS)
+				} else {
+					this.waterPhase = state.WATER_FSM.IDLE
+					this.bubbleText = this.presentation.bubble
+					if (this._pageVisible) {
+						uni.showToast({ title: formatCommandReceipt(receipt), icon: 'none', duration: 2600 })
+					}
+				}
+			} catch (error) {
+				if (!isCurrent()) return
+				this.waterPhase = state.WATER_FSM.IDLE
+				this.anim = 'none'
+				this.bubbleText = this.presentation.bubble
+				if (this._pageVisible) {
+					uni.showModal({ title: '浇水指令未确认', content: formatHardwareError(error, '浇水指令下发失败'), showCancel: false })
+				}
+			} finally {
+				if (isCurrent()) {
+					this.syncCachedBinding()
+					this.refreshLiveData(false, true)
+				}
+			}
 		},
 		goAdvisor() {
 			haptics.tapLight()
@@ -1287,6 +1449,16 @@ export default {
 	border-color: #ecdfcf;
 }
 .offline-ribbon .guard-text { flex: 1; color: #80532e; }
+.reboot-ribbon {
+	width: 100%;
+	margin: 0 0 12rpx;
+	border: 1rpx solid #87cdbc;
+	border-radius: 20rpx;
+	background: #d9f6ee;
+	text-align: left;
+}
+.reboot-ribbon::after { border: 0; }
+.reboot-ribbon .guard-text { flex: 1; color: #09645b; font-weight: 700; }
 .bind-hint {
 	display: flex;
 	align-items: center;
@@ -1463,6 +1635,7 @@ export default {
 	border-color: rgba(217, 119, 6, 0.35);
 	box-shadow: 0 10rpx 22rpx rgba(217, 119, 6, 0.16);
 }
+.light-toggle.is-busy { opacity: 0.7; }
 .light-label { font-size: 26rpx; font-weight: 600; color: var(--ink); }
 .light-toggle.is-on .light-label { color: var(--amber-deep); }
 .action-hint { text-align: center; font-size: 22rpx; color: var(--muted); margin-top: 12rpx; }
