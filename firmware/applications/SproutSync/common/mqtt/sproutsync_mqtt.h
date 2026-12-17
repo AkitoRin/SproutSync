@@ -37,7 +37,8 @@ int SproutSyncMqttYield(SproutSyncMqtt *mqtt, int timeout_ms);
 /**
  * 发布节点编码后的 JSON，固定 retain=false。
  *
- * 只允许当前节点自己的 telemetry/state/event Topic，QoS 仅允许 0 或 1。
+ * 只允许当前节点自己的 telemetry/state/event Topic，B 也可发布 ack。
+ * telemetry 使用 QoS 0，其余使用 QoS 1。
  * @param payload 调用期间有效的 NUL 结尾 JSON 字符串，不转移其内存所有权。
  * @return Paho 返回值；断线、Topic/参数无效或超出缓冲限制时返回 -1。
  */

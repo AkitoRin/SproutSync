@@ -10,25 +10,32 @@
 
 #include "sproutsync_private_config.h"
 
+/* Release tags add up to seven bytes. Keep all 128 random bits in the session id. */
+#ifdef SPROUTSYNC_BUILD_TAG
+#define SPROUTSYNC_BUILD_PREFIX SPROUTSYNC_BUILD_TAG "-"
+#else
+#define SPROUTSYNC_BUILD_PREFIX ""
+#endif
+
 /*
  * 节点身份在私有构建配置中选择，避免复制三套公共通信代码。
  * 当前支持 A、B、C 三种编译角色；没有明确选择时直接终止编译。
  */
 #if defined(SPROUTSYNC_NODE_PROFILE_A) && !defined(SPROUTSYNC_NODE_PROFILE_B) && !defined(SPROUTSYNC_NODE_PROFILE_C)
 #define SPROUTSYNC_NODE_ID "A"
-#define SPROUTSYNC_BOOT_ID_PREFIX "boot-a-"
+#define SPROUTSYNC_BOOT_ID_PREFIX "boot-a-" SPROUTSYNC_BUILD_PREFIX
 #define SPROUTSYNC_TELEMETRY_TOPIC "sproutsync/v1/telemetry/A"
 #define SPROUTSYNC_QUALITY_FIELD "lux"
 #define SPROUTSYNC_DATA_FIELD "lux"
 #elif defined(SPROUTSYNC_NODE_PROFILE_B) && !defined(SPROUTSYNC_NODE_PROFILE_A) && !defined(SPROUTSYNC_NODE_PROFILE_C)
 #define SPROUTSYNC_NODE_ID "B"
-#define SPROUTSYNC_BOOT_ID_PREFIX "boot-b-"
+#define SPROUTSYNC_BOOT_ID_PREFIX "boot-b-" SPROUTSYNC_BUILD_PREFIX
 #define SPROUTSYNC_TELEMETRY_TOPIC "sproutsync/v1/telemetry/B"
 #define SPROUTSYNC_QUALITY_FIELD "feedbackLux"
 #define SPROUTSYNC_DATA_FIELD "feedbackLux"
 #elif defined(SPROUTSYNC_NODE_PROFILE_C) && !defined(SPROUTSYNC_NODE_PROFILE_A) && !defined(SPROUTSYNC_NODE_PROFILE_B)
 #define SPROUTSYNC_NODE_ID "C"
-#define SPROUTSYNC_BOOT_ID_PREFIX "boot-c-"
+#define SPROUTSYNC_BOOT_ID_PREFIX "boot-c-" SPROUTSYNC_BUILD_PREFIX
 #define SPROUTSYNC_TELEMETRY_TOPIC "sproutsync/v1/telemetry/C"
 #define SPROUTSYNC_STATE_TOPIC "sproutsync/v1/state/C"
 #define SPROUTSYNC_EVENT_TOPIC "sproutsync/v1/event/C"

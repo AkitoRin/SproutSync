@@ -48,4 +48,8 @@ SproutSyncMpu6050Result SproutSyncMpu6050Read(SproutSyncMpu6050Sample *sample);
  */
 SproutSyncMpu6050Result SproutSyncMpu6050EstimateTilt(
     const int16_t accel[3], float *pitch_deg, float *roll_deg);
+/** Dot product with an upright unit vector, using the same corrected axes as the angles.
+ * Pass a valid sensor reading. A degenerate acceleration returns -2.
+ */
+double SproutSyncMpu6050GravityCosine(const int16_t accel[3], const double upright[3]);
 #endif

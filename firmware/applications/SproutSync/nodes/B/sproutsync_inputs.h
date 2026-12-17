@@ -12,4 +12,14 @@ int SproutSyncInputsEnqueue(const char *topic, size_t topic_length, const char *
     size_t payload_length, int qos, int retained, int duplicate);
 /** 网络连接失效时切换代次，旧队列不能恢复当前观察。 */
 void SproutSyncInputsInvalidate(void);
+
+#include "sproutsync_private_config.h"
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+#include "sproutsync_control.h"
+/** Copy only actuator inputs from REAL observations, using the original receive times. */
+void SproutSyncInputsReadControl(SproutSyncControlInputs *inputs);
+/** STOP_ALL bypasses the normal FIFO so a backlog cannot delay emergency shutdown. */
+int SproutSyncInputsTakeCommand(SproutSyncCommand *command, int allow_stop, int allow_normal);
+void SproutSyncInputsAcceptNewSessions(void);
+#endif
 #endif

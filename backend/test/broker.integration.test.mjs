@@ -1,6 +1,6 @@
 /**
  * 真实本机 MQTT Broker + SQLite 文件 + HTTP 集成测试。
- * 设备输入明确标为 SIM；只启动独立回环测试进程，不改已有服务、认证或防火墙。
+ * 遥测与状态使用 SIM，命令回执使用模拟 B。测试使用独立回环进程。
  * 设置 SPROUTSYNC_TEST_MOSQUITTO_PATH 指向已有 mosquitto.exe 后运行。
  */
 import test from 'node:test';
@@ -8,12 +8,13 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer, createConnection} from 'node:net';
-import {mkdtempSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync, readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import mqtt from 'mqtt';
 import {createApp} from '../src/app.mjs';
-import {loadConfig, PROJECT_ROOT} from '../src/config.mjs';
+import {ACK_TOPIC, COMMAND_TOPIC, loadConfig} from '../src/config.mjs';
 
 const fixture = name => JSON.parse(readFileSync(fileURLToPath(
   new URL(`../../contract/mqtt-v1/fixtures/${name}`, import.meta.url)), 'utf8'));
@@ -37,22 +38,18 @@ async function waitFor(check, message, timeout = 10000) {
   throw new Error(message);
 }
 
-test('SIM via real loopback Mosquitto persists to disk and HTTP survives service restart', {
+test('isolated Mosquitto loopback persists SIM readings and an emulated B command ACK across restart', {
   skip: !process.env.SPROUTSYNC_TEST_MOSQUITTO_PATH,
   timeout: 30000
-}, async () => {
-  const scratch = resolve(PROJECT_ROOT, '__AGENT/scratch');
-  mkdirSync(scratch, {recursive: true});
-  const directory = mkdtempSync(resolve(scratch, 'mqtt-integration-'));
+}, async t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'sproutsync-mqtt-integration-'));
+  t.after(() => rmSync(directory, {recursive: true}));
   const port = await availablePort();
   const confPath = resolve(directory, 'mosquitto.conf');
   writeFileSync(confPath, `listener ${port} 127.0.0.1\nallow_anonymous true\npersistence false\nlog_dest stdout\n`);
   const broker = spawn(process.env.SPROUTSYNC_TEST_MOSQUITTO_PATH, ['-c', confPath], {
-    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+    windowsHide: true, stdio: ['ignore', 'inherit', 'inherit']
   });
-  let brokerOutput = '';
-  broker.stdout.on('data', chunk => { brokerOutput = (brokerOutput + chunk).slice(-4096); });
-  broker.stderr.on('data', chunk => { brokerOutput = (brokerOutput + chunk).slice(-4096); });
   let spawnError;
   broker.on('error', error => { spawnError = error; });
   let publisher;
@@ -60,7 +57,7 @@ test('SIM via real loopback Mosquitto persists to disk and HTTP survives service
   try {
     await waitFor(async () => {
       if (spawnError) throw spawnError;
-      if (broker.exitCode !== null) throw new Error('test Broker exited: ' + brokerOutput);
+      if (broker.exitCode !== null) throw new Error(`test Broker exited with code ${broker.exitCode}`);
       return new Promise(resolve => {
         const socket = createConnection({host: '127.0.0.1', port});
         socket.once('connect', () => { socket.destroy(); resolve(true); });
@@ -114,6 +111,30 @@ test('SIM via real loopback Mosquitto persists to disk and HTTP survives service
     }, 'telemetry not stored');
     assert.equal(rows[0].feedbackLux, 92.5);
     assert.deepEqual(await get('/devices/B/telemetry'), []);
+
+    const signup = await app.inject({method: 'POST', url: '/api/v1/auth/register',
+      payload: {login: 'loopback-user', password: 'test-password'}});
+    assert.equal(signup.statusCode, 201, signup.payload);
+    const headers = {authorization: `Bearer ${signup.json().token}`};
+    const binding = await app.inject({method: 'POST', url: '/api/v1/chambers/bind', headers,
+      payload: {method: 'code', payload: 'SS-CHAMBER-B01', claimCode: 'SPROUT-B01'}});
+    assert.equal(binding.statusCode, 200, binding.payload);
+    await publisher.subscribeAsync(COMMAND_TOPIC, {qos: 1});
+    const delivery = once(publisher, 'message', {signal: AbortSignal.timeout(5000)});
+    const send = Promise.resolve(app.inject({method: 'POST', url: '/api/v1/commands/stop', headers}));
+    const [topic, payload, packet] = await delivery;
+    assert.equal(topic, COMMAND_TOPIC);
+    assert.equal(packet.qos, 1);
+    assert.equal(packet.retain, false);
+    const command = JSON.parse(payload);
+    assert.equal(command.data.action, 'STOP_ALL');
+    const ack = {...fixture('ack-B.valid.json'), bootId: 'loopback-emulated-b', requestId: command.requestId,
+      data: {action: 'STOP_ALL', status: 'completed'}};
+    await publisher.publishAsync(ACK_TOPIC, JSON.stringify(ack), {qos: 1, retain: false});
+    const response = await send;
+    assert.equal(response.statusCode, 200, response.payload);
+    assert.deepEqual(response.json().ack, ack);
+
     await app.close();
     app = await createApp({config, logger: silent, startMqtt: false});
     baseUrl = await app.listen({host: '127.0.0.1', port: 0});
@@ -121,12 +142,10 @@ test('SIM via real loopback Mosquitto persists to disk and HTTP survives service
     assert.equal(persisted.length, 1);
     assert.equal(persisted[0].bootId, telemetry.bootId);
     assert.equal(persisted[0].feedbackLux, 92.5);
-    writeFileSync(resolve(directory, 'result.json'), JSON.stringify({
-      status: 'SIM_LOOPBACK_MQTT_SQLITE_HTTP_PASS', database: config.dbPath,
-      source: 'SIM', qos: {telemetry: 0, state: 1, event: 1},
-      duplicateRows: persisted.length, stateSeq: current.seq,
-      retainedBecameCurrent: false, survivesServiceRestart: true
-    }, null, 2));
+    const audited = await app.inject({url: `/api/v1/commands/${command.requestId}`, headers});
+    assert.equal(audited.statusCode, 200, audited.payload);
+    assert.equal(audited.json().status, 'completed');
+    assert.deepEqual(audited.json().ack, ack);
   } finally {
     await app?.close();
     await publisher?.endAsync(true);

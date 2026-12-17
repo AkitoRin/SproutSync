@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#define SPROUTSYNC_BUILD_TAG "1a2b3c4"
 #include "../../applications/SproutSync/common/identity/sproutsync_boot.c"
 #include "../../applications/SproutSync/common/runtime/sproutsync_main.c"
 
@@ -69,6 +70,12 @@ int SproutSyncNodePublishCycle(SproutSyncMqtt *mqtt, const char *boot_id,
     longjmp(stop_task, 1);
 }
 int SproutSyncWifiConnect(void) { ++wifi_calls; return 0; }
+int SproutSyncNodePublishPending(SproutSyncMqtt *mqtt, const char *boot_id, uint64_t *seq, uint64_t uptime_ms)
+{
+    (void)mqtt; (void)boot_id; (void)seq; (void)uptime_ms;
+    assert(!"Unexpected pending publish during reconnect test");
+    return -1;
+}
 int SproutSyncBh1750Init(void) { return 0; }
 int SproutSyncBh1750Read(float *lux) { *lux = 42.5f; ticks_now += 18U; return 0; }
 int SproutSyncMqttConnect(SproutSyncMqtt *mqtt)
@@ -119,6 +126,8 @@ static void ResetStub(void)
     disconnect_calls = 0;
     failed_connections_remaining = 0;
     ticks_now = 0;
+    last_uptime_tick = 0;
+    uptime_ticks = 0;
 }
 
 static void AssertCleared(const char *buffer, size_t capacity)

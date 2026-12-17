@@ -41,6 +41,7 @@
 #define MPU_WHO_AM_I 0x75U
 #define MPU_COUNTS_PER_G 16384
 
+static int gpio_ready;
 static int bus_ready;
 static int sensor_ready;
 static int transfer_failed;
@@ -101,9 +102,15 @@ int SproutSyncMpu6050Init(void)
     sensor_ready = 0;
     if (!bus_ready) {
         WifiIotI2cFunc callbacks = {.resetFunc = MarkTransferFailed};
-        /* 10 秒上报一次，100 kHz 足够，并给扩展板连接留出总线时序余量。 */
-        if (GpioInit() != 0U ||
-            IoSetFunc(WIFI_IOT_IO_NAME_GPIO_0, WIFI_IOT_IO_FUNC_GPIO_0_I2C1_SDA) != 0U ||
+        /* GPIO is shared with the SC2 LEDs and initialized once. */
+        if (!gpio_ready) {
+            if (GpioInit() != 0U) {
+                printf("[SproutSync][MPU6050] GPIO setup failed\r\n");
+                return -1;
+            }
+            gpio_ready = 1;
+        }
+        if (IoSetFunc(WIFI_IOT_IO_NAME_GPIO_0, WIFI_IOT_IO_FUNC_GPIO_0_I2C1_SDA) != 0U ||
             IoSetFunc(WIFI_IOT_IO_NAME_GPIO_1, WIFI_IOT_IO_FUNC_GPIO_1_I2C1_SCL) != 0U ||
             I2cInit(MPU_BUS, MPU_BUS_HZ) != 0U ||
             I2cSetBaudrate(MPU_BUS, MPU_BUS_HZ) != 0U) {
@@ -183,6 +190,26 @@ SproutSyncMpu6050Result SproutSyncMpu6050EstimateTilt(
     const int16_t accel[3], float *pitch_deg, float *roll_deg)
 {
     return EstimateTiltWithZBias(accel, SPROUTSYNC_MPU6050_Z_BIAS_COUNTS, pitch_deg, roll_deg);
+}
+
+static double GravityCosineWithZBias(const int16_t accel[3], const double upright[3], int16_t z_bias)
+{
+    double x = accel[0];
+    double y = accel[1];
+    double z = (double)accel[2] - z_bias;
+    double norm = sqrt(x * x + y * y + z * z);
+    double cosine;
+
+    if (norm == 0.0) return -2.0;
+    cosine = (x * upright[0] + y * upright[1] + z * upright[2]) / norm;
+    if (cosine > 1.0) return 1.0;
+    if (cosine < -1.0) return -1.0;
+    return cosine;
+}
+
+double SproutSyncMpu6050GravityCosine(const int16_t accel[3], const double upright[3])
+{
+    return GravityCosineWithZBias(accel, upright, SPROUTSYNC_MPU6050_Z_BIAS_COUNTS);
 }
 
 SproutSyncMpu6050Result SproutSyncMpu6050Read(SproutSyncMpu6050Sample *sample)

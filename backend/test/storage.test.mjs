@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readdirSync, readFileSync, rmSync, rmdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {SqliteStorage} from '../src/storage/sqlite.mjs';
 
 const START = '2026-11-17T00:00:00.000Z';
+const EXPECTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const at = seconds => new Date(Date.parse(START) + seconds * 1000).toISOString();
 const topic = message => `sproutsync/v1/${message.kind}/${message.senderId}`;
 const telemetry = (overrides = {}) => ({
@@ -269,7 +270,8 @@ test('disk reopen preserves receipts, source isolation and retired session decis
     assert.equal(storage.getCurrentState('B', {now: at(4)}).bootId, 'new-session');
     assert.equal(storage.listDevices({now: at(4)})[0].lastSeenAt, at(1));
     assert.deepEqual(storage.listDevices({source: 'SIM'}), []);
-    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 4);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), EXPECTED_VERSIONS);
   } finally {
     storage?.close();
     rmSync(directory, {recursive: true, force: true});
@@ -332,7 +334,8 @@ test('forward migration upgrades a disk database already using receipt migration
     assert.equal(storage.saveValidMessage(topic(pending), pending, at(1)).outcome, 'candidate_session');
     assert.equal(storage.database.prepare("SELECT boot_id AS bootId FROM boot_sessions WHERE status = 'active'").get().bootId,
       'known-v2-session');
-    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 4);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), EXPECTED_VERSIONS);
     assert.equal(storage.listTelemetry('B')[0].bootId, 'unknown-v3-session');
   } finally {
     legacy?.close();
@@ -340,3 +343,201 @@ test('forward migration upgrades a disk database already using receipt migration
     rmSync(directory, {recursive: true, force: true});
   }
 });
+
+test('004 to 005 disk upgrade preserves observed sessions and seeds two unbound chambers exactly once', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'sproutsync-v4-migration-'));
+  const databasePath = join(directory, 'observed-v4.sqlite');
+  let legacy;
+  let storage;
+  try {
+    legacy = new DatabaseSync(databasePath);
+    legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    const migrations = ['001_initial.sql', '002_receipts_and_observed_sessions.sql',
+      '003_candidate_boot_sessions.sql', '004_session_confirmations.sql'];
+    for (const [index, filename] of migrations.entries()) {
+      legacy.exec(readFileSync(new URL(`../database/migrations/${filename}`, import.meta.url), 'utf8'));
+      legacy.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, START);
+    }
+    legacy.prepare(`INSERT INTO boot_sessions (
+      source, node_id, boot_id, status, first_observed_at, last_observed_at, highest_seq
+    ) VALUES ('REAL', 'B', 'old-active', 'active', ?, ?, 18)`).run(START, START);
+    legacy.prepare(`INSERT INTO session_confirmations (
+      source, node_id, previous_boot_id, selected_boot_id, observed_seq, observed_received_at, confirmed_at,
+      actor, evidence, retired_boots_json
+    ) VALUES ('REAL', 'B', 'previous-boot', 'old-active', 18, ?, ?, 'fixture', 'serial fixture', '[]')`).run(START, START);
+    const legacyMessage = telemetry({bootId: 'old-active', seq: 18});
+    legacy.prepare(`INSERT INTO telemetry_samples (
+      source, node_id, boot_id, seq, feedback_lux, quality_json, payload_json, received_at, retained, metadata_known
+    ) VALUES ('REAL', 'B', 'old-active', 18, ?, ?, ?, ?, 0, 1)`)
+      .run(legacyMessage.data.feedbackLux, JSON.stringify(legacyMessage.quality), JSON.stringify(legacyMessage), START);
+    legacy.close();
+    legacy = null;
+
+    storage = new SqliteStorage(databasePath);
+    assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), EXPECTED_VERSIONS);
+    assert.equal(storage.listTelemetry('B')[0].seq, 18);
+    assert.equal(storage.database.prepare('SELECT status FROM boot_sessions WHERE boot_id = ?').get('old-active').status, 'active');
+    assert.equal(storage.database.prepare('SELECT evidence FROM session_confirmations').get().evidence, 'serial fixture');
+    const chambers = storage.database.prepare(`
+      SELECT chamber_code, source, owner_user_id, claim_hash, binding_revision FROM chambers ORDER BY source
+    `).all().map(row => [row.chamber_code, row.source, row.owner_user_id, row.claim_hash, row.binding_revision]);
+    assert.deepEqual(chambers, [['SS-CHAMBER-B01', 'REAL', null, null, 1], ['SS-DEMO-B01', 'SIM', null, null, 1]]);
+    assert.throws(() => storage.database.prepare('INSERT INTO plants (user_id, plant_name, species, updated_at) VALUES (?, ?, ?, ?)')
+      .run('missing-user', '苗', '绿萝', START), /FOREIGN KEY constraint failed/);
+    storage.close();
+    storage = null;
+
+    storage = new SqliteStorage(databasePath);
+    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM chambers').get().n, 2);
+    assert.equal(storage.database.prepare('SELECT count(*) AS n FROM session_confirmations').get().n, 1);
+  } finally {
+    legacy?.close();
+    storage?.close();
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+function legacyDatabase(t, version, seed) {
+  const dir = mkdtempSync(join(tmpdir(), `sproutsync-v${version}-`));
+  const path = join(dir, 'legacy.sqlite');
+  const legacy = new DatabaseSync(path);
+  t.after(() => { rmSync(path, {force: true}); rmdirSync(dir); });
+  try {
+    legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    const folder = new URL('../database/migrations/', import.meta.url);
+    for (const file of readdirSync(folder).filter(name => /^\d{3}_.*\.sql$/.test(name)).sort()) {
+      const current = Number(file.slice(0, 3));
+      if (current > version) break;
+      legacy.exec(readFileSync(new URL(file, folder), 'utf8'));
+      legacy.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(current, START);
+    }
+    seed(legacy);
+    return path;
+  } finally { legacy.close(); }
+}
+
+test('009 upgrades through 011 once and retains the binding, plant and water duration', t => {
+  const path = legacyDatabase(t, 9, legacy => {
+    legacy.exec(`
+      INSERT INTO users(id,nickname,created_at,updated_at) VALUES ('owner','园艺师','${START}','${START}');
+      INSERT INTO plants(user_id,plant_name,species,planted_at,updated_at) VALUES ('owner','芽','绿萝','${START}','${START}');
+      UPDATE chambers SET owner_user_id='owner', bound_at='${START}', binding_revision=4 WHERE source='REAL';
+      INSERT INTO care_profiles(user_id,water_duration_sec,updated_at) VALUES ('owner',22,'${START}');
+    `);
+  });
+  for (let i = 0; i < 2; i++) {
+    const store = new SqliteStorage(path);
+    try {
+      const db = store.database;
+      assert.equal(db.prepare('SELECT count(*) n FROM schema_migrations').get().n, EXPECTED_VERSIONS.length);
+      assert.equal(db.prepare("SELECT binding_revision n FROM chambers WHERE owner_user_id='owner'").get().n, 4);
+      assert.equal(db.prepare('SELECT planted_at FROM plants').get().planted_at, START);
+      assert.equal(db.prepare('SELECT water_duration_sec n FROM care_profiles').get().n, 22);
+      for (const name of ['ai_conversations','ai_messages','plant_care_memories','ai_preferences']) {
+        assert.equal(db.prepare('SELECT strict FROM pragma_table_list WHERE name=?').get(name).strict, 1);
+      }
+      assert.throws(() => db.exec("INSERT INTO ai_preferences(user_id,updated_at) VALUES ('missing','now')"), /FOREIGN KEY/);
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    } finally { store.close(); }
+  }
+});
+
+test('010 to 011 preserves every care profile and accepts only 50 lx steps from 50 to 5000', t => {
+  const profiles = 'SELECT * FROM care_profiles ORDER BY user_id';
+  const setLux = "UPDATE care_profiles SET lux_low_threshold = ? WHERE user_id = 'owner'";
+  let before;
+  const path = legacyDatabase(t, 10, legacy => {
+    legacy.exec(`
+      INSERT INTO users (id, nickname, created_at, updated_at)
+        VALUES ('owner', '青芽', '${START}', '${START}'), ('other', '花花', '${START}', '${START}');
+      INSERT INTO care_profiles
+        (user_id, lux_low_threshold, soil_dry_threshold_pct, water_duration_sec, water_cooldown_sec, revision, updated_at)
+        VALUES ('owner', 2250, 35, 17, 120, 8, '${START}'), ('other', 500, 50, 22, 240, 3, '${at(1)}');
+    `);
+    assert.throws(() => legacy.prepare(setLux).run(50), /CHECK constraint failed/);
+    before = legacy.prepare(profiles).all();
+  });
+  const store = new SqliteStorage(path);
+  try {
+    const db = store.database;
+    assert.deepEqual(db.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+      .map(row => row.version), EXPECTED_VERSIONS);
+    assert.deepEqual(db.prepare(profiles).all(), before);
+    assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'care_profiles'").get().strict, 1);
+    assert.throws(() => db.exec("INSERT INTO care_profiles (user_id, updated_at) VALUES ('missing', 'now')"), /FOREIGN KEY/);
+    const update = db.prepare(setLux);
+    for (const lux of [5000, 100, 50]) assert.equal(update.run(lux).changes, 1);
+    for (const lux of [49, 75, 5250]) assert.throws(() => update.run(lux), /CHECK constraint failed/);
+    assert.equal(db.prepare("SELECT lux_low_threshold FROM care_profiles WHERE user_id = 'owner'").get().lux_low_threshold, 50);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { store.close(); }
+});
+
+for (const version of [6, 7]) {
+  test(`00${version} disk upgrade to 011 preserves data and backfills plant start times`, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sproutsync-v8-migration-'));
+    const databasePath = join(directory, 'legacy.sqlite');
+    let legacy;
+    let storage;
+    try {
+      legacy = new DatabaseSync(databasePath);
+      legacy.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+      const migrations = ['001_initial.sql', '002_receipts_and_observed_sessions.sql', '003_candidate_boot_sessions.sql',
+        '004_session_confirmations.sql', '005_auth_chambers_care_profiles.sql', '006_qr_web_login.sql', '007_device_commands.sql'];
+      for (const [index, filename] of migrations.slice(0, version).entries()) {
+        legacy.exec(readFileSync(new URL(`../database/migrations/${filename}`, import.meta.url), 'utf8'));
+        legacy.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, START);
+      }
+      legacy.prepare(`
+        INSERT INTO users (id, nickname, created_at, updated_at) VALUES ('bound-owner', '已绑定', ?, ?), ('unbound-owner', '未绑定', ?, ?)
+      `).run(START, START, START, START);
+      legacy.prepare("UPDATE chambers SET owner_user_id = 'bound-owner', bound_at = ? WHERE source = 'SIM'").run(at(1));
+      legacy.prepare(`
+        INSERT INTO plants (user_id, plant_name, species, days_together, updated_at)
+        VALUES ('bound-owner', '青芽', '绿萝', 3, ?), ('unbound-owner', '花花', '薄荷', 2, ?)
+      `).run(at(5), at(9));
+      legacy.prepare(`INSERT INTO care_profiles
+        (user_id, lux_low_threshold, soil_dry_threshold_pct, water_max_sec, water_cooldown_sec, revision, updated_at)
+        VALUES ('bound-owner', 2500, 35, 2, 180, 8, ?)`).run(START);
+      if (version === 7) {
+        legacy.prepare(`
+          INSERT INTO device_commands (request_id, user_id, action, origin, command_json, status, issued_at, updated_at)
+          VALUES ('legacy-command', 'bound-owner', 'SET_LIGHT', 'WEB', '{}', 'completed', ?, ?)
+        `).run(START, START);
+      }
+      legacy.close();
+      legacy = null;
+
+      storage = new SqliteStorage(databasePath);
+      const {database} = storage;
+      assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
+        .map(row => row.version), EXPECTED_VERSIONS);
+      assert.deepEqual({...database.prepare('SELECT * FROM care_profiles').get()}, {
+        user_id: 'bound-owner', lux_low_threshold: 2500, soil_dry_threshold_pct: 35, water_duration_sec: 5,
+        water_cooldown_sec: 180, revision: 8, updated_at: START
+      });
+      assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
+      const plants = database.prepare('SELECT * FROM plants ORDER BY user_id').all().map(row => ({...row}));
+      assert.deepEqual(plants, [
+        {user_id: 'bound-owner', plant_name: '青芽', species: '绿萝', days_together: 3, updated_at: at(5), planted_at: at(1)},
+        {user_id: 'unbound-owner', plant_name: '花花', species: '薄荷', days_together: 2, updated_at: at(9), planted_at: at(9)}
+      ]);
+      const user = database.prepare("SELECT nickname, avatar_mime, avatar_bytes, avatar_hash FROM users WHERE id = 'bound-owner'").get();
+      assert.deepEqual({...user}, {nickname: '已绑定', avatar_mime: null, avatar_bytes: null, avatar_hash: null});
+      assert.throws(() => database.prepare(`
+        UPDATE users SET avatar_mime = 'image/png', avatar_bytes = ?, avatar_hash = ? WHERE id = 'bound-owner'
+      `).run('text', 'a'.repeat(64)), /cannot store TEXT value in BLOB column/);
+      assert.equal(database.prepare("SELECT bound_at FROM chambers WHERE owner_user_id = 'bound-owner'").get().bound_at, at(1));
+      if (version === 7) {
+        assert.equal(database.prepare("SELECT status FROM device_commands WHERE request_id = 'legacy-command'").get().status,
+          'completed');
+      }
+    } finally {
+      legacy?.close();
+      storage?.close();
+      rmSync(databasePath, {force: true});
+      rmdirSync(directory);
+    }
+  });
+}

@@ -1,51 +1,83 @@
 <template>
 	<view class="wb" :aria-label="'天气：' + label">
-		<image class="wb-img" :src="iconSrc" mode="aspectFit" />
+		<view v-if="loading" class="wb-spin"></view>
+		<ui-icon v-else :name="iconName" :size="34" :color="iconColor" :stroke-width="2" />
+		<text v-if="shortCity" class="wb-city">{{ shortCity }}</text>
+		<text class="wb-temp num-tabular">{{ temp == null || temp === '--' ? '--' : temp + '°' }}</text>
 	</view>
 </template>
 
 <script>
-/**
- * 天气角标：白色正圆 + 居中 SVG 图标
- * 用 SVG 而非 CSS 细线绘制——CSS 细线旋转后抗锯齿会变淡甚至消失（八道光芒残缺），
- * SVG 的 stroke 是几何宽度，任意角度都精确。
- */
-const ICON_SRC = {
-	sunny: '/static/weather/sunny.svg',
-	cloudy: '/static/weather/cloudy.svg',
-	rainy: '/static/weather/rainy.svg',
-	night: '/static/weather/night.svg'
+import UiIcon from '@/components/ui-icon/ui-icon.vue'
+
+const ICON_MAP = {
+	sunny: { name: 'sun', color: '#e29632' },
+	cloudy: { name: 'cloud', color: '#6b8594' },
+	rainy: { name: 'rain', color: '#3498d8' },
+	night: { name: 'moon', color: '#6b75a8' }
 }
 
 export default {
 	name: 'weather-badge',
+	components: { UiIcon },
 	props: {
 		type: { type: String, default: 'sunny' },
-		label: { type: String, default: '晴' }
+		label: { type: String, default: '晴' },
+		temp: { type: [Number, String], default: null },
+		city: { type: String, default: '' },
+		loading: { type: Boolean, default: false }
 	},
 	computed: {
-		iconSrc() {
-			return ICON_SRC[this.type] || ICON_SRC.sunny
+		iconName() {
+			return (ICON_MAP[this.type] || ICON_MAP.sunny).name
+		},
+		iconColor() {
+			return (ICON_MAP[this.type] || ICON_MAP.sunny).color
+		},
+		shortCity() {
+			const raw = String(this.city || '').trim()
+			if (!raw || raw === '当前位置') return ''
+			const clean = raw.replace(/^重庆市?[·•\s-]?/, '').replace(/[市区县]$/, '')
+			return clean ? clean.slice(0, 4) : raw.slice(0, 4)
 		}
 	}
 }
 </script>
 
 <style scoped>
-/* 天气角标：白色正圆 + 居中 SVG 图标 */
 .wb {
-	width: 76rpx;
-	height: 76rpx;
-	border-radius: 50%;
-	background: var(--glass-strong);
-	border: 1rpx solid var(--glass-line);
-	box-shadow: var(--shadow-sm);
-	display: flex;
+	display: inline-flex;
 	align-items: center;
-	justify-content: center;
+	gap: 6rpx;
+	padding: 10rpx 14rpx;
+	border-radius: 999rpx;
+	background: rgba(255, 255, 255, 0.84);
+	backdrop-filter: blur(16px);
+	-webkit-backdrop-filter: blur(16px);
+	border: 1rpx solid rgba(255, 255, 255, 0.94);
+	box-shadow: 0 8rpx 20rpx rgba(21, 56, 37, 0.07);
 }
-.wb-img {
-	width: 48rpx;
-	height: 48rpx;
+.wb-spin {
+	width: 26rpx;
+	height: 26rpx;
+	border-radius: 50%;
+	border: 3rpx solid rgba(23, 25, 24, 0.14);
+	border-top-color: var(--ink);
+	box-sizing: border-box;
+	animation: wb-rotate 750ms linear infinite;
+}
+@keyframes wb-rotate {
+	0% { transform: rotate(0deg); }
+	100% { transform: rotate(360deg); }
+}
+.wb-city {
+	font-size: 21rpx;
+	font-weight: 500;
+	color: var(--muted);
+}
+.wb-temp {
+	font-size: 24rpx;
+	font-weight: 600;
+	color: var(--ink-2);
 }
 </style>

@@ -19,7 +19,11 @@
 #include "sproutsync_node_hooks.h"
 
 #define SPROUTSYNC_TELEMETRY_PERIOD_MS 10000ULL
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+#define SPROUTSYNC_MQTT_YIELD_MAX_MS 50
+#else
 #define SPROUTSYNC_MQTT_YIELD_MAX_MS 100
+#endif
 
 /**
  * 将毫秒向上换算为内核 tick，避免把 osDelay 的参数误认为毫秒。
@@ -46,14 +50,20 @@ static uint32_t MillisecondsToTicks(uint32_t milliseconds)
  *
  * @return 相对运行时间，单位为毫秒，不是 UTC 墙上时钟。
  */
+static uint32_t last_uptime_tick;
+static uint64_t uptime_ticks;
+
 static uint64_t UptimeMs(void)
 {
-    uint64_t ticks = (uint64_t)osKernelGetTickCount();
+    uint32_t tick = osKernelGetTickCount();
     uint32_t frequency = osKernelGetTickFreq();
     if (frequency == 0) {
         return 0;
     }
-    return (ticks * 1000ULL) / frequency;
+    /* Only the MQTT task calls this function. Keep deadlines and envelopes monotonic at tick wrap. */
+    uptime_ticks += (uint32_t)(tick - last_uptime_tick);
+    last_uptime_tick = tick;
+    return (uptime_ticks / frequency) * 1000ULL + ((uptime_ticks % frequency) * 1000ULL) / frequency;
 }
 
 /**
@@ -62,8 +72,13 @@ static uint64_t UptimeMs(void)
  * MQTTYield 的单位是毫秒，osDelay 的单位是 tick。每次根据真实时钟重新
  * 计算剩余时间，避免按循环次数累计等待误差；网络断开时交回外层重连。
  */
-static void WaitForTelemetryDeadline(SproutSyncMqtt *mqtt, uint64_t deadline_ms)
+static void WaitForTelemetryDeadline(
+    SproutSyncMqtt *mqtt, uint64_t deadline_ms, const char *boot_id, uint64_t *seq)
 {
+#if !defined(SPROUTSYNC_NODE_PROFILE_C) && !defined(SPROUTSYNC_NODE_PROFILE_B)
+    (void)boot_id;
+    (void)seq;
+#endif
     for (;;) {
         uint64_t now = UptimeMs();
         uint64_t remaining;
@@ -72,6 +87,14 @@ static void WaitForTelemetryDeadline(SproutSyncMqtt *mqtt, uint64_t deadline_ms)
         if (now >= deadline_ms) {
             return;
         }
+#if defined(SPROUTSYNC_NODE_PROFILE_C) || defined(SPROUTSYNC_NODE_PROFILE_B)
+        if (SproutSyncNodePublishPending(mqtt, boot_id, seq, now) != 0) {
+            SproutSyncMqttDisconnect(mqtt);
+            return;
+        }
+        now = UptimeMs();
+        if (now >= deadline_ms) return;
+#endif
         remaining = deadline_ms - now;
         timeout_ms = remaining < SPROUTSYNC_MQTT_YIELD_MAX_MS ?
             (int)remaining : SPROUTSYNC_MQTT_YIELD_MAX_MS;
@@ -100,25 +123,36 @@ static void SproutSyncTask(void *argument)
     SproutSyncMqtt mqtt = {0};
 
     (void)argument;
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+    /* The OFF latches and control task are established before RNG or network work. */
+    if (SproutSyncNodeStart() != 0 || SproutSyncNodeHardwareInit() != 0) {
+        printf("[SproutSync][BOOT] node task failed; stopping\r\n");
+        return;
+    }
+#endif
     /* 只在本次任务启动时生成；下面的 MQTT 重连循环复用同一个会话。 */
     if (SproutSyncBuildBootId(boot_id, sizeof(boot_id)) != 0) {
         printf("[SproutSync][BOOT] bootId generation failed; publishing disabled\r\n");
         return;
     }
     printf("[SproutSync][BOOT] node=%s bootId=%s\r\n", SPROUTSYNC_NODE_ID, boot_id);
+#if !defined(SPROUTSYNC_NODE_PROFILE_B)
     if (SproutSyncNodeStart() != 0) {
         printf("[SproutSync][BOOT] node task failed; stopping\r\n");
         return;
     }
+#endif
 
     if (SproutSyncWifiConnect() != 0) {
         printf("[SproutSync][BOOT] Wi-Fi failed; stopping\r\n");
         return;
     }
+#if !defined(SPROUTSYNC_NODE_PROFILE_B)
     if (SproutSyncNodeHardwareInit() != 0) {
         printf("[SproutSync][BOOT] node hardware init failed; stopping\r\n");
         return;
     }
+#endif
 
     for (;;) {
         int rc;
@@ -147,7 +181,7 @@ static void SproutSyncTask(void *argument)
             /* 单次采样/发送超时则重排下一周期，避免密集补发。 */
             next_sample_ms = UptimeMs() + SPROUTSYNC_TELEMETRY_PERIOD_MS;
         }
-        WaitForTelemetryDeadline(&mqtt, next_sample_ms);
+        WaitForTelemetryDeadline(&mqtt, next_sample_ms, boot_id, &seq);
     }
 }
 

@@ -26,17 +26,33 @@
   },
   "quickapp" : {},
   "mp-weixin" : {
-    "appid" : "wxf6e4040282f1ba30",
+    "appid" : "wxab82d36be9a467fa",
     "setting" : {
-      "urlCheck" : true,
+      "urlCheck" : false,
       "es6" : true,
       "postcss" : true,
       "minified" : true
     },
-    "usingComponents" : true
+    "usingComponents" : true,
+    "requiredPrivateInfos" : [ "getFuzzyLocation" ],
+    "permission" : {
+      "scope.userFuzzyLocation" : {
+        "desc" : "用于获取您所在城市或区县的室外天气，为您提供更贴合当前季节的植物养护参考"
+      }
+    }
+  },
+  "h5" : {
+    "title" : "SproutSync · 智能植物养成舱",
+    "router" : {
+      "mode" : "history",
+      "base" : "/"
+    }
   },
   "mp-alipay" : { "usingComponents" : true },
   "mp-baidu" : { "usingComponents" : true },
   "mp-toutiao" : { "usingComponents" : true },
-  "vueVersion" : "3"
+  "vueVersion" : "3",
+  "uniStatistics" : {
+    "enable" : false
+  }
 }

@@ -16,6 +16,7 @@ static uint32_t maximum_network_wait;
 static int yield_failure;
 static int disconnect_count;
 static int immediate_yield;
+static int pending_calls;
 
 uint32_t osKernelGetTickCount(void) { return ticks_now; }
 uint32_t osKernelGetTickFreq(void) { return tick_frequency; }
@@ -51,6 +52,12 @@ int SproutSyncNodePublishCycle(SproutSyncMqtt *mqtt, const char *boot_id,
     assert(!"Unexpected node publish");
     return -1;
 }
+int SproutSyncNodePublishPending(SproutSyncMqtt *mqtt, const char *boot_id, uint64_t *seq, uint64_t uptime_ms)
+{
+    (void)mqtt; (void)boot_id; (void)seq; (void)uptime_ms;
+    ++pending_calls;
+    return 0;
+}
 int SproutSyncBh1750Init(void) { assert(!"Unexpected sensor initialization"); return -1; }
 int SproutSyncBh1750Read(float *lux) { (void)lux; assert(!"Unexpected sensor read"); return -1; }
 int SproutSyncMqttConnect(SproutSyncMqtt *mqtt) { (void)mqtt; assert(!"Unexpected MQTT connect"); return -1; }
@@ -79,22 +86,29 @@ int main(void)
         assert(MillisecondsToTicks(1000) == tick_frequency);
         assert(MillisecondsToTicks(5000) == tick_frequency * 5U);
         for (int immediate = 0; immediate <= 1; ++immediate) {
-            ticks_now = 0;
+            ticks_now = last_uptime_tick = 0;
+            uptime_ticks = 0;
+            pending_calls = 0;
             immediate_yield = immediate;
             mqtt.connected = 1;
-            WaitForTelemetryDeadline(&mqtt, 10000);
+            WaitForTelemetryDeadline(&mqtt, 10000, NULL, NULL);
             assert(UptimeMs() >= 10000 && UptimeMs() <= 10020);
             assert(ticks_now >= tick_frequency * 10U);
-            assert(maximum_network_wait <= 100U);
+            assert(maximum_network_wait <= 50U && pending_calls > 0);
         }
     }
     yield_failure = 1;
-    ticks_now = 0;
+    ticks_now = last_uptime_tick = 0;
+    uptime_ticks = 0;
     mqtt.connected = 1;
-    WaitForTelemetryDeadline(&mqtt, 10000);
+    WaitForTelemetryDeadline(&mqtt, 10000, NULL, NULL);
     assert(mqtt.connected == 0 && disconnect_count == 1 && ticks_now == 0);
+    ticks_now = UINT32_MAX - 10U;
+    uint64_t before_wrap = UptimeMs();
+    ticks_now += 30U;
+    assert(UptimeMs() == before_wrap + 30U);
     tick_frequency = 0;
     assert(MillisecondsToTicks(5) == 1);
-    puts("PASS timing: 100/1000 Hz, 10-second deadline, immediate yield, disconnect");
+    puts("PASS timing: 100/1000 Hz, pending B sends, 10-second deadline, disconnect, wrap");
     return 0;
 }

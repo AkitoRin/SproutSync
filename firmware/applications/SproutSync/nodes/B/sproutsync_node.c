@@ -1,30 +1,16 @@
 /**
  * @file sproutsync_node.c
- * @brief B 节点的输入观察钩子和 A/C Topic 订阅。
+ * @brief B 节点的 MQTT 输入回调、断线通知和 Topic 订阅。
  */
 #include <stdio.h>
 #include "MQTTClient.h"
+#include "sproutsync_input_protocol.h"
 #include "sproutsync_inputs.h"
 #include "sproutsync_mqtt.h"
 #include "sproutsync_node_hooks.h"
 #include "sproutsync_protocol.h"
 
 #if defined(SPROUTSYNC_NODE_PROFILE_B)
-#include "sproutsync_bh1750.h"
-
-int SproutSyncNodeHardwareInit(void)
-{
-    return SproutSyncBh1750Init();
-}
-
-int SproutSyncNodePublishCycle(SproutSyncMqtt *mqtt, const char *boot_id,
-    uint64_t *seq, uint64_t uptime_ms)
-{
-    float lux = 0.0f;
-    int valid = (SproutSyncBh1750Read(&lux) == 0);
-    return SproutSyncMqttPublishTelemetry(mqtt, boot_id, (*seq)++, uptime_ms, valid, lux);
-}
-
 #define SPROUTSYNC_TOPIC_SCAN_MAX 64U
 
 static void SproutSyncMessageArrived(MessageData *data)
@@ -58,17 +44,14 @@ static void SproutSyncMessageArrived(MessageData *data)
         (unsigned int)data->message->retained, (unsigned int)data->message->dup);
 }
 
-int SproutSyncNodeStart(void)
-{
-    return SproutSyncInputsStart();
-}
-
 int SproutSyncNodeSubscribeInputs(SproutSyncMqtt *mqtt)
 {
     static const struct { const char *topic; enum QoS qos; } subscriptions[] = {
         {"sproutsync/v1/telemetry/A", QOS0},
         {"sproutsync/v1/state/C", QOS1},
         {"sproutsync/v1/event/C", QOS1},
+        {SPROUTSYNC_INPUT_C_TELEMETRY_TOPIC, QOS0},
+        {SPROUTSYNC_COMMAND_TOPIC, QOS1},
     };
     if (mqtt == NULL) return -1;
     for (size_t i = 0; i < sizeof(subscriptions) / sizeof(subscriptions[0]); ++i) {

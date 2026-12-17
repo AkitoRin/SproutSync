@@ -1,12 +1,14 @@
 /**
  * @file sproutsync_input_state.h
- * @brief B 的只观察状态：按节点和 REAL/SIM 分开记账，不授予执行器许可。
+ * @brief B 按节点和 REAL/SIM 分开记录输入会话、字段及安全事件。
  */
 #ifndef SPROUTSYNC_INPUT_STATE_H
 #define SPROUTSYNC_INPUT_STATE_H
 #include "sproutsync_input_protocol.h"
 
 #define SPROUTSYNC_INPUT_WINDOW_MS 30000ULL
+/* C sends a posture heartbeat every second and immediately on changes. */
+#define SPROUTSYNC_POT_WINDOW_MS 1800ULL
 #define SPROUTSYNC_INPUT_RECEIPTS 16U
 
 typedef struct {
@@ -33,14 +35,64 @@ typedef struct {
     int field_recovery_required;
     uint64_t field_recovery_floor;
     double lux;
+    /** A 土壤湿度独立观察轨道，避免 calibrating/not_installed 污染 lux 观察。 */
+    int soil_seen;
+    uint64_t soil_seq;
+    uint32_t soil_tick;
+    int soil_observed;
+    int soil_calibrating;
+    int soil_raw_valid;
+    uint64_t soil_raw;
+    int soil_recovery_required;
+    uint64_t soil_recovery_floor;
+    double soil_moisture_pct;
     SproutSyncCoverState cover_state;
+    int cover_open;
+    int pot_tipped;
+    int pot_upright;
+    uint32_t pot_tick;
+    int pot_seen;
+    uint64_t pot_seq;
     SproutSyncInputReceipt receipts[SPROUTSYNC_INPUT_RECEIPTS];
     unsigned int receipt_next;
 } SproutSyncInputObservation;
 
+typedef enum {
+    SPROUTSYNC_INPUT_A_SLOT,
+    SPROUTSYNC_INPUT_C_COVER_SLOT,
+    SPROUTSYNC_INPUT_C_ANGLE_SLOT,
+    SPROUTSYNC_INPUT_SLOT_COUNT
+} SproutSyncInputSlot;
+
+static inline SproutSyncInputSlot SproutSyncInputSlotForKind(SproutSyncInputKind kind)
+{
+    if (kind == SPROUTSYNC_INPUT_A_TELEMETRY) return SPROUTSYNC_INPUT_A_SLOT;
+    if (kind == SPROUTSYNC_INPUT_C_TELEMETRY) return SPROUTSYNC_INPUT_C_ANGLE_SLOT;
+    return SPROUTSYNC_INPUT_C_COVER_SLOT;
+}
+
 typedef struct {
-    /** 第一维 REAL/SIM，第二维 A/C；仅由接收工作任务访问。 */
-    SproutSyncInputObservation nodes[2][2];
+    SproutSyncInputMessage message;
+    uint64_t fingerprint;
+    uint32_t tick;
+} SproutSyncInputCandidate;
+
+typedef struct {
+    char active_boot[SPROUTSYNC_INPUT_BOOT_MAX + 1U];
+    char retired_boot[SPROUTSYNC_INPUT_BOOT_MAX + 1U];
+    uint64_t active_seq;
+    uint64_t active_uptime_ms;
+    uint32_t active_tick;
+    unsigned int candidate_count;
+    SproutSyncInputCandidate candidates[2];
+    SproutSyncInputCandidate pot_event;
+} SproutSyncInputSession;
+
+typedef struct {
+    /** REAL/SIM 各自记录 A 遥测、C 盖状态/事件及 C 倾角。 */
+    SproutSyncInputObservation nodes[2][SPROUTSYNC_INPUT_SLOT_COUNT];
+    /** 只在启用会话接纳的入口访问。每种来源分别跟踪 A、C 的会话。 */
+    SproutSyncInputSession sessions[2][2];
 } SproutSyncInputState;
 
 typedef enum {
@@ -68,4 +120,11 @@ void SproutSyncInputStateExpire(SproutSyncInputState *state, uint32_t now_tick, 
 SproutSyncInputOutcome SproutSyncInputStateApply(SproutSyncInputState *state,
     const SproutSyncInputMessage *message, uint64_t fingerprint, int retained,
     uint32_t received_tick, uint32_t now_tick, uint32_t frequency);
+
+/** B 运行时入口。C 的倾角、状态、事件共同证实开机会话，字段仍独立排序。 */
+SproutSyncInputOutcome SproutSyncInputStateApplyWithSessions(SproutSyncInputState *state,
+    const SproutSyncInputMessage *message, uint64_t fingerprint, int retained,
+    uint32_t received_tick, uint32_t now, uint32_t frequency, uint32_t adopt_stale_ms);
+/** 手动接纳当前仍新鲜的候选，适用于主动换板或确认重启。 */
+void SproutSyncInputStateAcceptSessions(SproutSyncInputState *state, uint32_t now, uint32_t frequency);
 #endif

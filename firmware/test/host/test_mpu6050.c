@@ -9,9 +9,9 @@
 
 static unsigned char registers[128];
 static I2CResetFunc signal_bus_fault;
-static int operations, failure_operation = -1, init_calls, reset_writes, hidden_read_fault;
+static int operations, failure_operation = -1, gpio_calls, init_calls, reset_writes, hidden_read_fault;
 int HostSleep(unsigned int microseconds) { assert(microseconds == 100000U); return 0; }
-unsigned int GpioInit(void) { return ++operations == failure_operation ? 1U : 0U; }
+unsigned int GpioInit(void) { ++gpio_calls; return ++operations == failure_operation ? 1U : 0U; }
 unsigned int IoSetFunc(WifiIotIoName pin, unsigned char function)
 {
     assert((pin == WIFI_IOT_IO_NAME_GPIO_0 && function == WIFI_IOT_IO_FUNC_GPIO_0_I2C1_SDA) ||
@@ -56,8 +56,8 @@ static void Reset(void)
     memset(registers, 0, sizeof(registers));
     registers[0x75] = 0x68;
     signal_bus_fault = NULL;
-    operations = init_calls = reset_writes = hidden_read_fault = 0;
-    bus_ready = sensor_ready = transfer_failed = 0;
+    operations = gpio_calls = init_calls = reset_writes = hidden_read_fault = 0;
+    gpio_ready = bus_ready = sensor_ready = transfer_failed = 0;
     failure_operation = -1;
 }
 static void TestZBiasCorrection(void)
@@ -136,7 +136,20 @@ int main(void)
         Reset(); failure_operation = fail;
         assert(SproutSyncMpu6050Init() == -1 && !sensor_ready);
     }
+    Reset();
+    failure_operation = 2;
+    assert(SproutSyncMpu6050Init() == -1 && gpio_calls == 1);
+    failure_operation = -1;
+    assert(SproutSyncMpu6050Init() == 0 && gpio_calls == 1);
     TestZBiasCorrection();
+
+    /* One upright and one side frame from the installed SC2 after applying Z bias. */
+    const double upright[3] = {-0.005379844, 0.982795337, -0.184619565};
+    const int16_t measured_upright[3] = {-98, 15982, -8768};
+    const int16_t measured_side[3] = {-13386, 3304, 1394};
+    assert(GravityCosineWithZBias(measured_upright, upright, -5802) > 0.999);
+    double aligned = GravityCosineWithZBias(measured_side, upright, -5802);
+    assert(aligned > 0.12 && aligned < 0.14);
     puts("PASS MPU6050: I2C setup, signed samples, bus failure recovery, tilt, range and Z bias");
     return 0;
 }

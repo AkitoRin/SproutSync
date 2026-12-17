@@ -1,0 +1,44 @@
+/**
+ * @file sproutsync_private_config_a.h.example
+ * @brief A 节点本地配置模板；仅包含占位符与标定说明，可安全提交 Git。
+ *
+ * 在 Ubuntu config/ 下复制为 sproutsync_private_config_a.h 并填写实际 Wi-Fi / Broker，
+ * 构建 A 固件时将 sproutsync_private_config.h 指向该文件。切勿提交真实凭据或 .bin。
+ */
+#ifndef SPROUTSYNC_PRIVATE_CONFIG_H
+#define SPROUTSYNC_PRIVATE_CONFIG_H
+
+/** A 采集节点：BH1750 光照 + 电容式土壤湿度（IO11/ADC5）+ 可选 SHT30 空气温湿度。 */
+#define SPROUTSYNC_NODE_PROFILE_A 1
+
+#define SPROUTSYNC_WIFI_SSID "CHANGE_ME_WIFI_SSID"
+#define SPROUTSYNC_WIFI_PASSWORD "CHANGE_ME_WIFI_PASSWORD"
+
+#define SPROUTSYNC_BROKER_HOST "CHANGE_ME_BROKER_HOST"
+#define SPROUTSYNC_BROKER_PORT 1883
+
+#define SPROUTSYNC_MQTT_USERNAME "A"
+#define SPROUTSYNC_MQTT_PASSWORD "CHANGE_ME_A_MQTT_PASSWORD"
+#define SPROUTSYNC_MQTT_CLIENT_ID "sproutsync-A"
+
+/*
+ * 电容式土壤湿度探头（HW-390 V2.0，3.3V 供电，AOUT 接 IO11 / ADC5）：
+ * 1. 首次烧录保持 SPROUTSYNC_SOIL_CALIBRATED 为 0，从串口或后端读取真实 soilRaw：
+ *    - 探头擦干置于空气中的稳定值填入 SPROUTSYNC_SOIL_RAW_DRY；
+ *    - 探头插入湿润盆土（或标线以下清水）的稳定值填入 SPROUTSYNC_SOIL_RAW_WET；
+ *    （电容探头越干 raw 越大，越湿 raw 越小，须满足 RAW_DRY > RAW_WET + 100）。
+ * 2. 填好实测值后将 SPROUTSYNC_SOIL_CALIBRATED 改为 1 重新编译烧录，即输出 0~100%。
+ */
+#define SPROUTSYNC_SOIL_ENABLED 1
+#define SPROUTSYNC_SOIL_CALIBRATED 0
+#define SPROUTSYNC_SOIL_RAW_DRY 0
+#define SPROUTSYNC_SOIL_RAW_WET 0
+
+/*
+ * 空气温湿度传感器（E53_IA1 板载 SHT30，I2C1 地址 0x44）：
+ * 当前插 E53_SC1 时保持为 0（上报 quality.air = "not_installed"）；
+ * 换插 E53_IA1 后改为 1 即可自动采集 temperatureC 与 humidityPct。
+ */
+#define SPROUTSYNC_AIR_SHT30_ENABLED 0
+
+#endif

@@ -23,4 +23,6 @@ int SproutSyncNodePublishCycle(
     const char *boot_id,
     uint64_t *seq,
     uint64_t uptime_ms);
+/** B flushes state and acknowledgments. C flushes posture updates between telemetry frames. */
+int SproutSyncNodePublishPending(SproutSyncMqtt *mqtt, const char *boot_id, uint64_t *seq, uint64_t uptime_ms);
 #endif

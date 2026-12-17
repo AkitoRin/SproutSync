@@ -1,9 +1,11 @@
 /** @file c-event-node-contract.mjs @brief 启用盖子状态机时对照 MQTT v1 Schema。 */
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {validateMessage} from '../../../contract/mqtt-v1/validate.mjs';
 
-const output = execFileSync(process.argv[2], ['--emit'], {encoding: 'utf8'});
+const output = process.argv[2] === '--capture' ? readFileSync(process.argv[3], 'utf8') :
+  execFileSync(process.argv[2], ['--emit'], {encoding: 'utf8'});
 const messages = output.split(/\r?\n/).filter(line => line.startsWith('JSON '));
 assert.equal(messages.length, 14);
 let eventCount = 0;

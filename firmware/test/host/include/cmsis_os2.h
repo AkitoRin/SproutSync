@@ -5,6 +5,8 @@
 typedef void (*osThreadFunc_t)(void *argument);
 typedef struct {const char *name; uint32_t stack_size; int priority;} osThreadAttr_t;
 #define osPriorityNormal 0
+#define osPriorityBelowNormal (-1)
+#define osPriorityAboveNormal 1
 uint32_t osKernelGetTickCount(void);
 uint32_t osKernelGetTickFreq(void);
 int osDelay(uint32_t ticks);

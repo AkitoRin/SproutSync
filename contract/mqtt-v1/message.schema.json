@@ -641,6 +641,9 @@
             "properties": {
               "data": {
                 "type": "object",
+                "properties": {
+                  "durationMs": {"type": "integer", "minimum": 5000, "maximum": 60000, "multipleOf": 1000}
+                },
                 "required": [
                   "durationMs"
                 ]

@@ -82,6 +82,7 @@ int SproutSyncMqttConnect(SproutSyncMqtt *mqtt)
 
     if (SproutSyncMqttSubscribeInputs(mqtt) != 0) {
         printf("[SproutSync][MQTT] input subscription failed\r\n");
+        SproutSyncNodeMqttDisconnected();
         (void)MQTTDisconnect(&mqtt->client);
         NetworkDisconnect(&mqtt->network);
         return -1;
@@ -96,7 +97,7 @@ int SproutSyncMqttConnect(SproutSyncMqtt *mqtt)
 /**
  * 调用当前节点的订阅扩展。
  *
- * A 当前没有输入订阅，B 注册 A/C 观察订阅；C 的订阅由 C 节点实现。
+ * A 当前没有输入订阅，B 注册 A/C 观察和 command/B；C 的订阅由 C 节点实现。
  */
 int SproutSyncMqttSubscribeInputs(SproutSyncMqtt *mqtt)
 {
@@ -137,6 +138,9 @@ int SproutSyncMqttPublishPayload(SproutSyncMqtt *mqtt, const char *topic,
     if (mqtt == NULL || !mqtt->connected || topic == NULL || payload == NULL) return -1;
     telemetry = strcmp(topic, "sproutsync/v1/telemetry/" SPROUTSYNC_NODE_ID) == 0;
     if (!telemetry && strcmp(topic, "sproutsync/v1/state/" SPROUTSYNC_NODE_ID) != 0 &&
+#if defined(SPROUTSYNC_NODE_PROFILE_B)
+        strcmp(topic, "sproutsync/v1/ack/" SPROUTSYNC_NODE_ID) != 0 &&
+#endif
         strcmp(topic, "sproutsync/v1/event/" SPROUTSYNC_NODE_ID) != 0) return -1;
     if (qos != (telemetry ? QOS0 : QOS1)) return -1;
     while (length <= 768U && payload[length] != '\0') ++length;
