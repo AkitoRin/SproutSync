@@ -12,24 +12,13 @@
  *   · 微信小程序（以及用户手动填写自定义公网地址时）直接通过 uni.request 访问 baseUrl。
  *   · 严格保留 REAL / SIM 边界，不把 UNKNOWN 盖态当成 CLOSED，也不伪造未安装传感器的数值。
  */
-import { getConnectionPrefs } from '@/utils/profile.js'
+import { resolveBackendUrl } from '@/utils/profile.js'
 
 const NODE_IDS = ['A', 'B', 'C']
 const OBSERVATION_WINDOW_MS = 30_000
 
 function resolveEndpoint(path, overrideBaseUrl) {
-	const prefs = getConnectionPrefs()
-	const base = (overrideBaseUrl || prefs.baseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '')
-
-	// #ifdef H5
-	const isLocalDefault = base === 'http://127.0.0.1:3000' || base === 'http://localhost:3000'
-	const isSameOrigin = typeof window !== 'undefined' && window.location && base === window.location.origin
-	if (isLocalDefault || isSameOrigin) {
-		return '/api' + path
-	}
-	// #endif
-
-	return base + path
+	return resolveBackendUrl(path, { overrideBaseUrl, h5LocalPrefix: '/api' })
 }
 
 export function requestJson(path, { timeoutMs = 5000, baseUrl } = {}) {
@@ -208,7 +197,7 @@ function buildOverview({ health, deviceMap, history, stateB, stateC, source, fet
 		health,
 		sensor: {
 			lux: readNumber(a?.lux, quality.lux),
-			soilRaw: readNumber(a?.soilRaw, quality.soil),
+			soilRaw: ['ok', 'calibrating'].includes(quality.soil) && Number.isFinite(a?.soilRaw) ? a.soilRaw : null,
 			soilMoisturePct: readNumber(a?.soilMoisturePct, quality.soil),
 			temperatureC: readNumber(a?.temperatureC, quality.air),
 			humidityPct: readNumber(a?.humidityPct, quality.air),

@@ -47,7 +47,6 @@ export function buildAdvisorReport(sensor, plantName, isReal) {
 	const s = sensor || {}
 	const luxQ = state.getQuality(s, 'lux')
 	const soilQ = state.getQuality(s, 'soil')
-	const airQ = state.getQuality(s, 'air')
 	const effectiveLux = s.lux != null ? s.lux : s.feedbackLux
 
 	// 光照建议
@@ -103,11 +102,15 @@ export function buildAdvisorReport(sensor, plantName, isReal) {
 		icon: 'drop',
 		tone: 'sky',
 		title: '水分与浇水节奏',
-		badge: soilQ === 'not_installed' ? '探头待接入' : '待感知',
+		badge: soilQ === 'not_installed' ? '探头待接入' : (soilQ === 'calibrating' ? '探头校准中' : '待感知'),
 		summary: soilQ === 'not_installed'
 			? '土壤湿度传感器尚未接入，目前由人工观察盆土干湿更稳妥。'
-			: '当前土壤数据暂不可用或已过期，养成舱不会依据陈旧读数自动浇水。',
-		action: '日常判断小技巧：轻触表土 2 厘米发干时再少量补水，宁干勿涝。'
+			: soilQ === 'calibrating'
+				? `已检测到探头原始值${s.soilRaw != null ? '（ADC ' + s.soilRaw + '）' : ''}，完成干湿两点校准后即可换算湿度百分比。`
+				: '当前土壤数据暂不可用或已过期，养成舱不会依据陈旧读数自动浇水。',
+		action: soilQ === 'calibrating'
+			? '校准前不按百分比自动触发浇水，可结合盆土手感观察干湿。'
+			: '日常判断小技巧：轻触表土 2 厘米发干时再少量补水，宁干勿涝。'
 	}
 	if (soilQ === 'ok' && s.soilMoisturePct != null) {
 		const pct = Math.round(s.soilMoisturePct)
@@ -120,7 +123,7 @@ export function buildAdvisorReport(sensor, plantName, isReal) {
 				badge: `${pct}% · 偏干`,
 				summary: `土壤湿度为 ${pct}%，已低于舒适线（${state.SOIL_DRY_THRESHOLD_PCT}%），${name}正在期待一次温柔补水。`,
 				action: dev.coverConfirmedClosed
-					? '舱盖状态正常，可以回到首页发起一次定量浇水（单次限时 3 秒）。'
+					? '舱盖状态正常，可以回到首页发起一次定量浇水（可选 5～60 秒）。'
 					: '请先确认养成舱盖已合好，再发起浇水。'
 			}
 		} else if (pct >= state.SOIL_WET_THRESHOLD_PCT) {
@@ -158,9 +161,9 @@ export function buildAdvisorReport(sensor, plantName, isReal) {
 			: dev.coverState === 'OPEN'
 				? '检测到舱盖处于打开状态，为避免打湿桌面或误喷，水泵已被本地安全锁暂停。'
 				: '尚未收到稳定的合盖确认信号，系统按保守安全原则暂时禁用浇水按钮。',
-		action: airQ === 'ok' && s.temperatureC != null
-			? `当前微气候 ${s.temperatureC}°C / ${s.humidityPct}% RH，体感温和。`
-			: (isReal ? '提示：安全裁决永远在执行板本地完成，AI 只给建议，不越权控泵。' : '小贴士：合盖稳定后，所有自动保护会自动恢复就绪。')
+		action: isReal
+			? '提示：安全裁决永远在执行板本地完成，AI 只给建议，不越权控泵。'
+			: '小贴士：合盖稳定后，所有自动保护会自动恢复就绪。'
 	}
 
 	return {
@@ -173,19 +176,72 @@ export function buildAdvisorReport(sensor, plantName, isReal) {
 }
 
 export const QUICK_QUESTIONS = [
-	'今天光线够不够？',
+	'最近一周养得怎么样？',
 	'现在适合浇水吗？',
-	'为什么会进入保护状态？',
-	'桌面绿萝平时怎么养？'
+	'为什么刚才没有启动水泵？',
+	'平时应该怎么调整养护节奏？'
 ]
+
+/**
+ * 将 AI 回复安全解析为段落/列表/加粗片段（不依赖 HTML/v-html，兼容流式与小程序渲染）
+ * 返回 [{ kind: 'p' | 'li', marker: string, runs: [{ text: string, bold: boolean }] }]
+ */
+export function parseRichBlocks(text) {
+	const raw = String(text || '').replace(/\r\n?/g, '\n')
+	if (!raw) return []
+
+	function parseInlineRuns(line) {
+		const runs = []
+		const re = /\*\*(.+?)\*\*/g
+		let lastIndex = 0
+		let match
+		while ((match = re.exec(line)) !== null) {
+			if (match.index > lastIndex) {
+				runs.push({ text: line.slice(lastIndex, match.index), bold: false })
+			}
+			runs.push({ text: match[1], bold: true })
+			lastIndex = re.lastIndex
+		}
+		if (lastIndex < line.length) {
+			runs.push({ text: line.slice(lastIndex), bold: false })
+		}
+		if (!runs.length) runs.push({ text: line, bold: false })
+		return runs
+	}
+
+	const blocks = []
+	const lines = raw.split('\n')
+	for (const line of lines) {
+		const trimmed = line.trim()
+		if (!trimmed) continue
+		const bullet = trimmed.match(/^(?:[-*•])\s+(.*)$/)
+		if (bullet) {
+			blocks.push({ kind: 'li', marker: '•', runs: parseInlineRuns(bullet[1]) })
+			continue
+		}
+		const ordered = trimmed.match(/^(\d+[.)、])\s*(.*)$/)
+		if (ordered) {
+			blocks.push({ kind: 'li', marker: ordered[1], runs: parseInlineRuns(ordered[2]) })
+			continue
+		}
+		blocks.push({ kind: 'p', marker: '', runs: parseInlineRuns(trimmed) })
+	}
+	return blocks
+}
 
 export function answerQuestion(question, sensor, plantName, isReal) {
 	const q = String(question || '').trim()
 	const name = plantName || '沐芽'
 	const dev = state.deriveDeviceState(sensor)
-	const btn = state.deriveWaterButton(sensor, state.derivePlantState(sensor))
+	const btn = state.deriveWaterButton(sensor, state.derivePlantState(sensor, '', { isRealMode: isReal }), { isRealMode: isReal })
 	const s = sensor || {}
 	const effectiveLux = s.lux != null ? s.lux : s.feedbackLux
+
+	if (/一周|历史|趋势|评分|记录|怎么样/.test(q)) {
+		return isReal
+			? `当前为本地规则离线回复，暂未拉取到完整云端多日历史汇总。可前往「记录」页查看已保存的实测趋势与操作事件；连上后端大模型后，我会直接结合近 7～14 天数据为你分析。`
+			: `演示模式下你可以在「记录」页查看 7 天与 30 天的光照、水分和守护得分趋势。接入实机后，我会自动读取真实历史样本进行对比分析。`
+	}
 
 	if (/光|晒|太阳|补光|暗/.test(q)) {
 		if (effectiveLux != null) {
@@ -198,25 +254,28 @@ export function answerQuestion(question, sensor, plantName, isReal) {
 	}
 
 	if (/水|浇|渴|干|湿/.test(q)) {
+		if (state.getQuality(s, 'soil') === 'calibrating' && s.soilRaw != null) {
+			return `目前湿度探头已检测到原始值 ADC ${s.soilRaw}，但还在校准阶段，没有可靠湿度百分比。你可以先检查盆土表层干湿，或确认控制板 B 本地条件正常后再考虑定量补水。`
+		}
 		if (!btn.enabled) {
 			return `现在还不太适合浇水哦，原因是「${btn.reason}」。安全规则由养成舱本地守护，等条件满足后再给${name}补水更安心。`
 		}
 		const pct = s.soilMoisturePct != null ? `（当前湿度约 ${Math.round(s.soilMoisturePct)}%）` : ''
-		return `现在条件一切正常${pct}！如果摸着表土偏干，可以回首页给${name}浇一次定量水，单次最多运行 3 秒，不会涝根的。`
+		return `现在条件一切正常${pct}！如果摸着表土偏干，可以回首页给${name}浇一次定量水，建议从 5 秒开始，根据实际出水量调整。`
 	}
 
-	if (/盖|保护|安全|维护|锁|开盖/.test(q)) {
+	if (/盖|保护|安全|维护|锁|开盖|水泵|失败/.test(q)) {
 		const coverDesc = dev.coverState === 'OPEN'
 			? '当前检测到舱盖处于打开状态'
 			: dev.coverState === 'UNKNOWN'
-				? '当前还没收到稳定的合盖确认'
+				? '当前还没收到明确合盖确认（由 C 板姿态与安全状态联合评估）'
 				: '当前舱盖处于安全闭合状态'
-		return `${coverDesc}。当你开盖修剪叶子、整理水管或状态还不确定时，养成舱会在硬件本地直接锁住水泵，防止误出水打湿桌面——这是我们专门给${name}和桌面加的双重安全护盾。`
+		return `${coverDesc}。当处于冷却间隔、倾倒保护、维护锁定或开盖状态时，控制板 B 会在硬件本地拒绝启动水泵，以保护植物和桌面安全。`
 	}
 
-	if (/绿萝|怎么养|习性|贴士|养护/.test(q)) {
-		return `照顾${name}其实很轻松记住 3 件事就好：\n1. 光照：明亮散射光最棒，避开夏日暴晒；\n2. 浇水：见干见湿，盆土偏干时再补水，比天天浇水更健康；\n3. 通风：偶尔开盖透透气、擦擦叶面浮尘，新芽会冒得很快！`
+	if (/绿萝|怎么养|习性|贴士|养护|节奏/.test(q)) {
+		return `照顾${name}记住 3 个关键节奏就够了：\n1. **光照**：喜明亮散射光，避免正午强光直射；\n2. **浇水**：见干见湿、宁干勿涝，避开连续重复点浇触发冷却锁定；\n3. **守护**：保持直立放置与传感器在线，我会持续结合环境帮你提醒。`
 	}
 
-	return `${buildDailyWhisper(sensor, name, isReal)}（当前为本地规则园艺顾问，后续接入云端大模型后会支持更丰富的自然语言问答哦～）`
+	return `${buildDailyWhisper(sensor, name, isReal)}（当前处于本地规则降级回复，若后端大模型服务在线会自动使用上下文与流式解答。）`
 }

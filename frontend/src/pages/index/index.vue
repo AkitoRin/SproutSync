@@ -29,9 +29,13 @@
 		<view class="content">
 			<view class="sub-strip">
 				<text class="sub-text">{{ plant.species }} · {{ daysText }}</text>
-				<view v-if="isRealMode" class="sync-pill" @click="refreshLiveData(true)">
-					<ui-icon name="refresh" :size="22" color="#256f4a" />
-					<text class="sync-text">{{ liveLoading ? '同步中…' : liveTimeText }}</text>
+				<view class="weather-slot" @click="openWeatherSheet">
+					<weather-badge
+						:type="weather.type"
+						:label="weather.label"
+						:temp="weather.temp"
+						:city="weather.city"
+					/>
 				</view>
 			</view>
 
@@ -72,17 +76,8 @@
 				<text class="guard-text">{{ guardBannerText }}</text>
 			</view>
 
-			<!-- 主角舞台：沐芽盆栽 + 当前位置天气角标 -->
+			<!-- 主角舞台：沐芽盆栽（天气角标已独立上移至副标题栏右侧，避免长气泡重叠） -->
 			<view class="hero-stage">
-				<view class="weather-slot" @click="openWeatherSheet">
-					<weather-badge
-						:type="weather.type"
-						:label="weather.label"
-						:temp="weather.temp"
-						:city="weather.city"
-					/>
-				</view>
-
 				<plant-pet
 					:state-key="stateKey"
 					:stage="stage"
@@ -136,19 +131,7 @@
 					</view>
 				</view>
 
-				<view class="metric-tile glass-card">
-					<view class="metric-head">
-						<view class="metric-ico metric-ico--pine">
-							<ui-icon name="thermometer" :size="28" color="#256f4a" />
-						</view>
-						<text class="metric-name">微气候</text>
-						<text class="metric-tag" :class="'tag-' + airTone">{{ airStatusText }}</text>
-					</view>
-					<view class="metric-val num-tabular">{{ airDisplay }}</view>
-					<view class="metric-sub">{{ airSubText }}</view>
-				</view>
-
-				<view class="metric-tile glass-card">
+				<view class="metric-tile metric-tile--wide glass-card">
 					<view class="metric-head">
 						<view class="metric-ico" :class="coverTone === 'jade' ? 'metric-ico--pine' : 'metric-ico--clay'">
 							<ui-icon name="shield" :size="28" :color="coverTone === 'jade' ? '#256f4a' : '#c85a32'" />
@@ -156,8 +139,10 @@
 						<text class="metric-name">养成舱</text>
 						<text class="metric-tag" :class="'tag-' + coverTone">{{ coverBadgeText }}</text>
 					</view>
-					<view class="metric-val">{{ coverDisplay }}</view>
-					<view class="metric-sub num-tabular">{{ coverSubText }}</view>
+					<view class="metric-wide-row">
+						<text class="metric-val metric-val--wide">{{ coverDisplay }}</text>
+						<text class="metric-sub metric-sub--wide num-tabular">{{ coverSubText }}</text>
+					</view>
 				</view>
 			</view>
 
@@ -201,7 +186,11 @@
 					<text class="light-label">{{ lightBusy ? '同步中…' : effectiveLightOn ? '补光中' : '补光' }}</text>
 				</view>
 			</view>
-			<view v-if="!waterBtn.enabled && waterBtn.reason" class="action-hint">
+			<view v-if="isRealMode && canOperateHardware && (waterPhase === 'WAITING' || sensor.pumpMode === 'RUNNING')" class="stop-water">
+				<button class="stop-water-btn" :disabled="waterStopping" @click="onWaterStop">{{ waterStopping ? '等待停机回执…' : '立即停止' }}</button>
+				<text>同时关闭水泵和补光，需在实验室解除急停。</text>
+			</view>
+			<view v-else-if="!waterBtn.enabled && waterBtn.reason" class="action-hint">
 				{{ waterBtn.reason }}
 			</view>
 		</view>
@@ -271,12 +260,10 @@
 					<ui-icon name="drop" :size="50" color="#0a66d6" :stroke-width="2" />
 				</view>
 				<view class="sheet-title">给{{ plant.name }}浇一次水吗？</view>
-				<view v-if="isRealMode" class="sheet-desc">将向主控板 B 下发定量浇水指令（泵灯自动互斥，B 板本地 ≤3 秒硬限时与冷却保护）。</view>
-				<view v-else class="sheet-desc">演示定量浇水与冷却守护流程。</view>
-				<view class="sheet-actions">
-					<view class="btn btn--ghost" hover-class="btn-press" @click="onWaterCancel">先等等</view>
-					<view class="btn btn--primary" hover-class="btn-press" @click="onWaterConfirm">好呀，浇水</view>
-				</view>
+				<view v-if="isRealMode" class="sheet-desc">只调整本次浇水，停泵后至少间隔 {{ careRules.waterCooldownSec / 60 }} 分钟。保护触发时会提前停止。</view>
+				<view v-else class="sheet-desc">演示模式，不会启动水泵。</view>
+				<water-duration :initial="careRules.waterDurationSec" :confirm-label="isRealMode ? '确认浇水' : '演示浇水'"
+					@cancel="onWaterCancel" @confirm="onWaterConfirm" />
 			</view>
 		</view>
 
@@ -406,10 +393,12 @@ import {
 	scanChamberQrCode,
 	confirmOnlineDeviceSessions,
 	issueLightCommand,
+	issueStopCommand,
 	issueWaterCommand
 } from '@/api/account.js'
 import {
 	canOperateBoardB,
+	configSyncFeedback,
 	formatSessionConfirmation,
 	formatCommandReceipt,
 	formatCommandStatus,
@@ -423,6 +412,7 @@ import WebLanding from '@/components/web-landing/web-landing.vue'
 // #endif
 import TopBar from '@/components/top-bar/top-bar.vue'
 import FloatingDock from '@/components/floating-dock/floating-dock.vue'
+import WaterDuration from '@/components/water-duration/water-duration.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 import StatusPill from '@/components/status-pill/status-pill.vue'
 import WeatherBadge from '@/components/weather-badge/weather-badge.vue'
@@ -432,6 +422,7 @@ import WaterButton from '@/components/water-button/water-button.vue'
 export default {
 	name: 'index-page',
 	components: {
+		WaterDuration,
 		// #ifdef H5
 		WebLanding,
 		// #endif
@@ -454,6 +445,7 @@ export default {
 			anim: 'none',
 			daysText: '',
 			waterPhase: state.WATER_FSM.IDLE,
+			waterStopping: false,
 			waterBusyText: '',
 			manualState: '',
 			sensorOverride: {},
@@ -542,7 +534,7 @@ export default {
 			const { onlineCount } = this.liveOverview
 			if (this.candidateNodes.length) return '会话待确认'
 			if (onlineCount === 0) return '设备离线'
-			return onlineCount === 3 ? '实时' : `${onlineCount}/3 在线`
+			return onlineCount === 3 ? '在线' : `${onlineCount}/3 在线`
 		},
 		offlineBannerText() {
 			if (!this.isRealMode || this.showMpOnboardingGate) return ''
@@ -551,11 +543,6 @@ export default {
 			if (offlineNodes.length === 3) return '板 A / B / C 当前均未上电或已离线，暂不展示过时读数'
 			if (offlineNodes.length) return `板 ${offlineNodes.join('、')} 当前未上电或已离线，对应监测项已暂停展示`
 			return ''
-		},
-		liveTimeText() {
-			if (this.liveError) return '未连上后端'
-			const time = format.clockTime(this.sensor.lastUpdatedAt)
-			return time ? `${time} 更新` : '等待设备上报'
 		},
 		effectiveLightOn() {
 			return this.sensor.lightOn || (!this.isRealMode && this.localLightPreview)
@@ -657,30 +644,14 @@ export default {
 		},
 		soilSubText() {
 			if (this.boardAOfflineLabel) return this.boardASubText
+			if (this.soilQuality === 'calibrating' && this.sensor.soilRaw != null) {
+				return `探头已连接 · 原始值 ${this.sensor.soilRaw}`
+			}
 			return this.soilDisplay === '—' ? '暂无有效土壤读数' : ''
 		},
 		soilBarPct() {
 			if (this.soilQuality !== 'ok' || this.sensor.soilMoisturePct == null) return 0
 			return Math.max(4, Math.min(100, Math.round(this.sensor.soilMoisturePct)))
-		},
-		airQuality() { return state.getQuality(this.sensor, 'air') },
-		airDisplay() {
-			if (this.airQuality !== 'ok' || this.sensor.temperatureC == null) return '—'
-			return `${this.sensor.temperatureC}°C`
-		},
-		airTone() { return this.boardAOfflineLabel ? 'muted' : (this.airQuality === 'ok' ? 'jade' : 'amber') },
-		airStatusText() {
-			if (this.boardAOfflineLabel) return this.boardAOfflineLabel
-			if (this.airQuality === 'not_installed') return '待接入'
-			if (this.airQuality === 'stale' && this.isRealMode) return '读数已过期'
-			return this.airQuality === 'ok' ? '舒适' : format.qualityLabel(this.airQuality)
-		},
-		airSubText() {
-			if (this.boardAOfflineLabel) return this.boardASubText
-			if (this.airQuality === 'ok' && this.sensor.humidityPct != null) {
-				return `空气湿度 ${this.sensor.humidityPct}%`
-			}
-			return this.airQuality === 'not_installed' ? '温湿度探头待接入' : '暂无有效湿度读数'
 		},
 		coverTone() {
 			if (this.boardCOfflineLabel) return 'muted'
@@ -720,6 +691,7 @@ export default {
 		this._pollTimer = null
 		this._hardwareEpoch = 0
 		this._lastPetLineAt = 0
+		this._bubbleOverrideUntil = 0
 		this.hideNativeTab()
 	},
 	onShow() {
@@ -974,9 +946,19 @@ export default {
 				this.locating = false
 			}
 		},
+		setPetBubble(text, holdMs = 0) {
+			if (holdMs > 0) {
+				this._bubbleOverrideUntil = Date.now() + holdMs
+			} else if (holdMs < 0) {
+				this._bubbleOverrideUntil = 0
+			}
+			if (this.bubbleText !== text) {
+				this.bubbleText = text
+			}
+		},
 		playTilt() {
 			this.tilted = false
-			this.bubbleText = '哎呀！我不小心歪倒了～'
+			this.setPetBubble('哎呀！我不小心歪倒了～', 8000)
 			this.$nextTick(() => {
 				this.later(() => { this.tilted = true }, 30)
 			})
@@ -985,7 +967,7 @@ export default {
 			haptics.tapMedium()
 			uni.removeStorageSync('sproutsync_tilt')
 			this.tilted = false
-			this.bubbleText = '谢谢你扶我起来～ 又精神满满啦！'
+			this.setPetBubble('谢谢你扶我起来～ 又精神满满啦！', 5500)
 		},
 		later(fn, ms) {
 			const id = setTimeout(fn, ms)
@@ -1015,14 +997,18 @@ export default {
 			this.sensor = sensor
 			this.stateKey = stateKey
 			this.presentation = pres
-			if (this.anim === 'none' && !this.tilted) {
-				this.bubbleText = pres.bubble
+			const isUrgentGuard = stateKey === 'maint' || this.tilted
+			if (this.anim === 'none' && !this.tilted && (isUrgentGuard || Date.now() >= (this._bubbleOverrideUntil || 0))) {
+				this.setPetBubble(pres.bubble, isUrgentGuard ? -1 : 0)
 			}
 			this.daysText = format.daysText(this.plant.daysTogether)
 			uni.setStorageSync('sproutsync_active_snapshot', {
 				sensor,
 				weather: this.weather,
 				isReal: this.isRealMode,
+				baseUrl: this._liveBaseUrl || '',
+				userId: this.mpUser?.id || null,
+				bindingRevision: this.boundChamber?.bindingRevision || null,
 				expiresAt: this.liveOverview?.expiresAt || null,
 				updatedAt: Date.now()
 			})
@@ -1052,9 +1038,10 @@ export default {
 			this.confirmingSessions = true
 			try {
 				const res = await confirmOnlineDeviceSessions()
+				const feedback = res.results.some(r => r.confirmed && r.nodeId === 'B') ? await configSyncFeedback(res) : ''
 				if (epoch !== this._hardwareEpoch) return
 				if (this._pageVisible) {
-					uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+					uni.showToast({ title: [formatSessionConfirmation(res.results), feedback].filter(Boolean).join(' · '), icon: 'none', duration: 2400 })
 				}
 				this.refreshLiveData(false, true)
 			} catch (error) {
@@ -1079,7 +1066,7 @@ export default {
 			}
 			this._lastPetLineAt = now
 			this.anim = 'pat'
-			this.bubbleText = line
+			this.setPetBubble(line, 6000)
 			this.later(() => { this.anim = 'none' }, 640)
 		},
 		onPetLongPress() {
@@ -1122,9 +1109,12 @@ export default {
 				return
 			}
 			this.localLightPreview = !this.localLightPreview
-			this.bubbleText = this.localLightPreview
-				? '暖暖的柔光洒下来了，好舒服～'
-				: '关掉补光，休息一下眼睛～'
+			this.setPetBubble(
+				this.localLightPreview
+					? '暖暖的柔光洒下来了，好舒服～'
+					: '关掉补光，休息一下眼睛～',
+				5000
+			)
 			uni.showToast({
 				title: this.localLightPreview ? '柔和补光已开启（界面演示）' : '已关闭柔和补光',
 				icon: 'none',
@@ -1143,10 +1133,28 @@ export default {
 			if (!state.canTransition(this.waterPhase, state.WATER_FSM.IDLE)) return
 			haptics.tapLight()
 			this.waterPhase = state.WATER_FSM.IDLE
-			this.bubbleText = '好呀，那等会儿再喝～'
+			this.setPetBubble('好呀，那等会儿再喝～', 4500)
 		},
 		onDialogTap() {},
-		onWaterConfirm() {
+		async onWaterStop() {
+			if (this.waterStopping || !this.isRealMode || !this.canOperateHardware) return
+			const epoch = this._hardwareEpoch
+			const current = () => epoch === this._hardwareEpoch
+			this.waterStopping = true
+			try {
+				const first = await issueStopCommand({ origin: 'MP' })
+				const receipt = await waitForCommandReceipt(first, current)
+				if (!current()) return
+				const title = receipt.status === 'completed' ? 'B 板已急停，请在实验室解除' : '急停未确认 · ' + formatCommandReceipt(receipt)
+				uni.showToast({ title, icon: 'none', duration: 2800 })
+			} catch (error) {
+				if (current()) uni.showModal({ title: '急停未确认', content: formatHardwareError(error, '请检查设备状态'), showCancel: false })
+			} finally {
+				this.waterStopping = false
+				if (current()) this.refreshLiveData(false, true)
+			}
+		},
+		onWaterConfirm(seconds) {
 			if (!state.canTransition(this.waterPhase, state.WATER_FSM.WAITING)) return
 			if (!this.waterBtn.enabled || (this.isRealMode && !getAuthToken())) {
 				this.onWaterCancel()
@@ -1156,7 +1164,7 @@ export default {
 			haptics.tapMedium()
 			this.waterPhase = state.WATER_FSM.WAITING
 			if (this.isRealMode) {
-				this.waterForReal()
+				this.waterForReal(seconds)
 				return
 			}
 			this.anim = 'water'
@@ -1178,28 +1186,31 @@ export default {
 						this.waterPhase = state.WATER_FSM.IDLE
 					}
 				}, state.WATER_DONE_MS)
-			}, state.WATER_WAIT_MS)
+			}, seconds * 1000)
 		},
-		async waterForReal() {
+		async waterForReal(seconds) {
 			const epoch = this._hardwareEpoch
 			const isCurrent = () => epoch === this._hardwareEpoch
 			this.waterBusyText = '正在下发浇水指令…'
 			try {
-				let receipt = await issueWaterCommand({ origin: 'MP' })
+				let receipt = await issueWaterCommand({ origin: 'MP', durationMs: seconds * 1000 })
 				if (!isCurrent()) return
 				if (isCommandInProgress(receipt)) {
 					this.anim = 'water'
 					this.waterBusyText = formatCommandStatus(receipt.status)
-					this.bubbleText = this.waterBusyText
+					this.setPetBubble(this.waterBusyText, 12000)
 					this.refreshLiveData(false, true)
-					receipt = await waitForCommandReceipt(receipt, isCurrent)
+					receipt = await waitForCommandReceipt(receipt, isCurrent, (progress) => {
+						this.waterBusyText = progress
+						this.setPetBubble(progress, 12000)
+					})
 				}
 				if (!isCurrent()) return
 				this.anim = 'none'
 				if (receipt.status === 'completed') {
 					this.waterPhase = state.WATER_FSM.DONE
 					this.waterBusyText = '已完成浇水'
-					this.bubbleText = '喝饱啦，谢谢你照顾我～'
+					this.setPetBubble('喝饱啦，谢谢你照顾我～', 6000)
 					const duration = receipt.actualDurationMs ? `${(receipt.actualDurationMs / 1000).toFixed(1)} 秒` : '定量完成'
 					if (this._pageVisible) {
 						uni.showToast({ title: `已完成实机浇水（${duration}）`, icon: 'none', duration: 2200 })
@@ -1209,7 +1220,7 @@ export default {
 					}, state.WATER_DONE_MS)
 				} else {
 					this.waterPhase = state.WATER_FSM.IDLE
-					this.bubbleText = this.presentation.bubble
+					this.setPetBubble(this.presentation.bubble, -1)
 					if (this._pageVisible) {
 						uni.showToast({ title: formatCommandReceipt(receipt), icon: 'none', duration: 2600 })
 					}
@@ -1218,7 +1229,7 @@ export default {
 				if (!isCurrent()) return
 				this.waterPhase = state.WATER_FSM.IDLE
 				this.anim = 'none'
-				this.bubbleText = this.presentation.bubble
+				this.setPetBubble(this.presentation.bubble, -1)
 				if (this._pageVisible) {
 					uni.showModal({ title: '浇水指令未确认', content: formatHardwareError(error, '浇水指令下发失败'), showCancel: false })
 				}
@@ -1397,23 +1408,24 @@ export default {
 .orb-1 { width: 420rpx; height: 420rpx; top: -120rpx; right: -140rpx; }
 .orb-2 { width: 360rpx; height: 360rpx; bottom: 260rpx; left: -160rpx; }
 
-.nav-brand { display: flex; flex-direction: column; }
-.nav-greeting { font-size: 20rpx; color: var(--muted); letter-spacing: 0.5rpx; }
-.nav-name-row { display: flex; align-items: center; gap: 12rpx; margin-top: 2rpx; }
-.nav-name { font-size: 40rpx; font-weight: 700; color: var(--ink); line-height: 1.15; }
+.nav-brand { display: flex; flex-direction: column; gap: 8rpx; padding: 4rpx 0; }
+.nav-greeting { font-size: 22rpx; color: var(--muted); letter-spacing: 0.4rpx; line-height: 1.35; }
+.nav-name-row { display: flex; align-items: center; gap: 12rpx; }
+.nav-name { font-size: 40rpx; font-weight: 700; color: var(--ink); line-height: 1.2; }
 .nav-stage {
 	font-size: 20rpx;
 	font-weight: 600;
 	color: var(--pine-deep);
 	background: var(--pine-soft);
-	padding: 3rpx 14rpx;
+	padding: 4rpx 14rpx;
 	border-radius: 999rpx;
+	line-height: 1.25;
 }
 
 .content {
 	position: relative;
 	z-index: 4;
-	padding: 12rpx 30rpx 0;
+	padding: 14rpx 30rpx 0;
 	box-sizing: border-box;
 }
 
@@ -1421,19 +1433,12 @@ export default {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	margin-bottom: 12rpx;
+	gap: 16rpx;
+	min-height: 52rpx;
+	margin: 4rpx 0 18rpx;
 }
-.sub-text { font-size: 24rpx; color: var(--muted); }
-.sync-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 6rpx;
-	padding: 6rpx 16rpx;
-	border-radius: 999rpx;
-	background: #ffffff;
-	border: 1rpx solid var(--line);
-}
-.sync-text { font-size: 20rpx; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sub-text { font-size: 24rpx; color: var(--muted); line-height: 1.4; }
+.weather-slot { flex-shrink: 0; }
 
 .guard-ribbon {
 	display: flex;
@@ -1486,8 +1491,7 @@ export default {
 .guard-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .guard-text { font-size: 23rpx; color: var(--clay-deep); font-weight: 500; line-height: 1.45; }
 
-.hero-stage { position: relative; padding: 6rpx 0 12rpx; }
-.weather-slot { position: absolute; top: 8rpx; right: 0; z-index: 18; }
+.hero-stage { position: relative; padding: 10rpx 0 14rpx; }
 .straighten-btn {
 	width: max-content;
 	margin: 10rpx auto 0;
@@ -1504,8 +1508,8 @@ export default {
 .metrics-grid {
 	display: grid;
 	grid-template-columns: repeat(2, 1fr);
-	gap: 16rpx;
-	margin-top: 12rpx;
+	gap: 18rpx;
+	margin-top: 16rpx;
 }
 .metric-tile {
 	padding: 22rpx 24rpx;
@@ -1514,6 +1518,26 @@ export default {
 	flex-direction: column;
 	justify-content: space-between;
 	min-height: 160rpx;
+}
+.metric-tile--wide {
+	grid-column: span 2;
+	min-height: 0;
+	padding: 20rpx 24rpx;
+}
+.metric-wide-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 16rpx;
+	margin-top: 12rpx;
+}
+.metric-val--wide {
+	margin-top: 0;
+	font-size: 32rpx;
+}
+.metric-sub--wide {
+	margin-top: 0;
+	font-size: 21rpx;
 }
 .metric-head { display: flex; align-items: center; gap: 10rpx; }
 .metric-ico {
@@ -1577,7 +1601,7 @@ export default {
 	flex-direction: column;
 	gap: 10rpx;
 	padding: 24rpx 28rpx;
-	margin-top: 16rpx;
+	margin-top: 18rpx;
 	background: rgba(255, 255, 255, 0.88);
 	backdrop-filter: blur(20px) saturate(160%);
 	-webkit-backdrop-filter: blur(20px) saturate(160%);
@@ -1614,8 +1638,8 @@ export default {
 .action-dock {
 	display: flex;
 	align-items: center;
-	gap: 16rpx;
-	margin-top: 20rpx;
+	gap: 18rpx;
+	margin-top: 22rpx;
 }
 .action-main { flex: 1; }
 .light-toggle {
@@ -1641,6 +1665,8 @@ export default {
 .action-hint { text-align: center; font-size: 22rpx; color: var(--muted); margin-top: 12rpx; }
 
 /* 底部抽屉通用 */
+.stop-water { text-align: center; color: var(--muted); font-size: 23rpx; }
+.stop-water-btn { background: #a62d20; color: #fff; border-radius: 56rpx; margin: 16rpx 0 8rpx; font-size: 30rpx; font-weight: 600; }
 .sheet-mask {
 	position: fixed;
 	top: 0;

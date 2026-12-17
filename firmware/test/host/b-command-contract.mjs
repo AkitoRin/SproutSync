@@ -16,7 +16,7 @@ mkdirSync(payloadDirectory, {recursive: true});
 const base = () => ({
   schemaVersion: 1, kind: 'command', senderId: 'SERVER', targetNodeId: 'B',
   requestId: 'test-command', issuedAtMs: 1704067200000, ttlMs: 6000,
-  data: {action: 'WATER_ONCE', durationMs: 2000}
+  data: {action: 'WATER_ONCE', durationMs: 5000}
 });
 const cases = [];
 const add = (name, value, policy) => cases.push({name, value, json: JSON.stringify(value), policy});
@@ -28,8 +28,9 @@ for (const data of [
   {action: 'SET_LIGHT', lightOn: false, durationMs: 1},
   {action: 'STOP_ALL', origin: 'front panel'},
   {action: 'UPDATE_CONFIG', config: {}},
+  {action: 'UPDATE_CONFIG', config: {luxLowThreshold: 5000}},
   {action: 'UPDATE_CONFIG', config: {
-    luxLowThreshold: 500, soilDryThresholdPct: 60, waterMaxSec: 3, waterCooldownSec: 600,
+    luxLowThreshold: 50, soilDryThresholdPct: 60, waterDurationSec: 17, waterCooldownSec: 600,
     clearStop: true, autoLight: true, acceptNewSessions: true
   }}
 ]) {
@@ -54,6 +55,9 @@ for (const data of [{action: 'WATER_ONCE'}, {action: 'WATER_ONCE', durationMs: 0
   {action: 'STOP_ALL', origin: ' '}, {action: 'STOP_ALL', config: []}, null, [], {}]) {
   add('data-variant', {...base(), data});
 }
+for (const durationMs of [4999, 5000, 5001, 10000, 17000, 60000, 60001, 61000]) {
+  add('water-' + durationMs, {...base(), data: {action: 'WATER_ONCE', durationMs}});
+}
 add('unexpected-envelope', {...base(), source: 'SIM'});
 add('63-byte-id', {...base(), requestId: 'a'.repeat(63)});
 add('64-byte-id', {...base(), requestId: 'a'.repeat(64)}, 0);
@@ -61,8 +65,9 @@ add('unicode-byte-limit', {...base(), requestId: '启'.repeat(22)}, 0);
 add('missing-light-on', {...base(), data: {action: 'SET_LIGHT'}}, 1);
 add('missing-update-config', {...base(), data: {action: 'UPDATE_CONFIG'}}, 2);
 for (const config of [
-  {luxLowThreshold: 499}, {luxLowThreshold: 5001}, {soilDryThresholdPct: 14},
-  {soilDryThresholdPct: 61}, {waterMaxSec: 0}, {waterMaxSec: 4}, {waterCooldownSec: 59},
+  {luxLowThreshold: 49}, {luxLowThreshold: 5001}, {soilDryThresholdPct: 14},
+  {soilDryThresholdPct: 61}, {waterMaxSec: 3}, {waterDurationSec: 0}, {waterDurationSec: 4},
+  {waterDurationSec: 5.5}, {waterDurationSec: '10'}, {waterDurationSec: 61}, {waterCooldownSec: 59},
   {waterCooldownSec: 601}, {clearStop: 'true'}, {autoLight: null}, {acceptNewSessions: 1}, {other: true}
 ]) add('local-config-policy', {...base(), data: {action: 'UPDATE_CONFIG', config}}, 2);
 

@@ -20,7 +20,10 @@ const MIGRATIONS = Object.freeze([
   [5, '005_auth_chambers_care_profiles.sql'],
   [6, '006_qr_web_login.sql'],
   [7, '007_device_commands.sql'],
-  [8, '008_user_avatar_and_plant_start.sql']
+  [8, '008_user_avatar_and_plant_start.sql'],
+  [9, '009_water_duration.sql'],
+  [10, '010_ai_chat_and_memory.sql'],
+  [11, '011_care_profile_lux_min_50.sql']
 ].map(([version, filename]) => ({
   version,
   sql: readFileSync(fileURLToPath(new URL('../../database/migrations/' + filename, import.meta.url)), 'utf8')

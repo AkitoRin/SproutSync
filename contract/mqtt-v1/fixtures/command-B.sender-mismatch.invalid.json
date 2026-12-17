@@ -6,5 +6,5 @@
   "requestId": "req-wrong-sender",
   "issuedAtMs": 1794500000000,
   "ttlMs": 5000,
-  "data": { "action": "WATER_ONCE", "durationMs": 2000 }
+  "data": { "action": "WATER_ONCE", "durationMs": 5000 }
 }

@@ -25,25 +25,29 @@ function guardHistory(repository, range, maxAgeMs) {
     const day = dayLabels(received).key;
     if (!days.has(day)) days.set(day, {});
     const nodes = days.get(day);
-    const report = nodes[row.nodeId] ??= {total: 0, healthy: 0, lastAt: null, gap: false, fault: false};
-    if (row.eventFault) {
-      report.fault = true;
-      continue;
-    }
-    const {data, quality} = JSON.parse(row.payloadJson);
-    const fault = hasStateFault(data);
-    const healthy = row.nodeId === 'B' ? ['NORMAL', 'MAINT'].includes(data.safetyMode) :
-      quality?.imu === 'ok' && ['OPEN', 'CLOSED'].includes(data.coverState);
-    report.total += 1;
-    if (healthy && !fault) report.healthy += 1;
-    report.fault ||= fault;
-    report.gap ||= report.lastAt !== null && received - report.lastAt > maxAgeMs;
-    report.lastAt = received;
+    recordGuard(nodes, row.nodeId, received, maxAgeMs, row.eventFault ? null : JSON.parse(row.payloadJson));
   }
   return days;
 }
 
-function dailyGuard(nodes, endOfWindow, maxAgeMs) {
+export function recordGuard(nodes, node, received, maxAgeMs, state) {
+  const report = nodes[node] ??= {total: 0, healthy: 0, lastAt: null, gap: false, fault: false};
+  if (!state) {
+    report.fault = true;
+    return;
+  }
+  const {data, quality} = state;
+  const fault = hasStateFault(data);
+  const healthy = node === 'B' ? ['NORMAL', 'MAINT'].includes(data.safetyMode) :
+    quality?.imu === 'ok' && ['OPEN', 'CLOSED'].includes(data.coverState);
+  report.total += 1;
+  if (healthy && !fault) report.healthy += 1;
+  report.fault ||= fault;
+  report.gap ||= report.lastAt !== null && received - report.lastAt > maxAgeMs;
+  report.lastAt = received;
+}
+
+export function dailyGuard(nodes, endOfWindow, maxAgeMs) {
   let score = 0;
   const notes = ['B', 'C'].map(node => {
     const report = nodes?.[node];

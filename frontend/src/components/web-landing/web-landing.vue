@@ -158,7 +158,7 @@
 						<text class="bc-title">硬件级安全联锁</text>
 						<image class="bc-art" :src="activeGuardDiagramUri" mode="aspectFit" />
 						<text class="bc-desc">
-							开盖即刻锁死水泵，单次 3 秒浇水上限与 60 秒冷却下限固化于板端固件，断网亦不失控。
+							单次浇水可设 5～60 秒。B 板独立计时，停泵后至少冷却 60 秒，无法确认花盆直立时停止浇水。
 						</text>
 					</view>
 

@@ -10,8 +10,8 @@ import {SqliteStorage} from '../src/storage/sqlite.mjs';
 
 const NOW = Date.parse('2026-12-15T08:00:00Z');
 const CHAMBER = 'SS-CHAMBER-B01';
-const DEFAULT_RULES = {luxLowThreshold: 2000, soilDryThresholdPct: 30, waterMaxSec: 3, waterCooldownSec: 60};
-const RULES = {luxLowThreshold: 2250, soilDryThresholdPct: 35, waterMaxSec: 1, waterCooldownSec: 120};
+const DEFAULT_RULES = {luxLowThreshold: 2000, soilDryThresholdPct: 30, waterDurationSec: 5, waterCooldownSec: 60};
+const RULES = {luxLowThreshold: 2250, soilDryThresholdPct: 35, waterDurationSec: 17, waterCooldownSec: 120};
 const fixture = name => JSON.parse(readFileSync(new URL(`../../contract/mqtt-v1/fixtures/${name}.valid.json`, import.meta.url)));
 
 async function setup(t) {
@@ -130,7 +130,7 @@ test('water persists pending before publish, returns the first ACK and keeps the
   assert.deepEqual(options, {qos: 1, retain: false});
   assert.equal(validateMessage(topic, envelope).ok, true);
   assert.equal(envelope.ttlMs, 8000);
-  assert.deepEqual(envelope.data, {action: 'WATER_ONCE', durationMs: 2000, origin: 'MP'});
+  assert.deepEqual(envelope.data, {action: 'WATER_ONCE', durationMs: 5000, origin: 'MP'});
   assert.equal(pending.status, 'pending');
   assert.equal(pending.ack, null);
   assert.equal(first.userId, user.id);
@@ -169,12 +169,12 @@ test('unsafe or malformed durations are rejected and light, stop and resume send
   sent.length = 0;
   for (const [path, body] of [
     ['water', {durationMs: 499}], ['water', {durationMs: '500'}], ['water', {durationMs: 1000.5}],
-    ['water', {durationMs: 3001}], ['water', {duration: 500}], ['water', {origin: 'SIM'}],
+    ['water', {durationMs: 4999}], ['water', {durationMs: 5001}], ['water', {durationMs: 61000}], ['water', {duration: 500}], ['water', {origin: 'SIM'}],
     ['light', {lightOn: 'true'}], ['light', {lightOn: true, durationMs: 999}],
     ['light', {lightOn: true, durationMs: 86_400_001}], ['light', {autoResume: true}], ['stop', {resume: 1}]
   ]) await http('POST', `/commands/${path}`, {token, body, status: 400});
-  assert.equal((await http('POST', '/commands/water', {token, body: {durationMs: 1001}, status: 400}))
-    .code, 'WATER_DURATION_EXCEEDS_PROFILE');
+  assert.equal((await http('POST', '/commands/water', {token, body: {durationMs: 60001}, status: 400}))
+    .code, 'INVALID_REQUEST');
   assert.equal(sent.length, 0);
 
   let afterAccepted;
@@ -186,8 +186,9 @@ test('unsafe or malformed durations are rejected and light, stop and resume send
     ack(envelope, 'failed', {data: {reasonCode: 'FAULT'}});
   };
   const scenarios = [
-    ['water', undefined, {action: 'WATER_ONCE', durationMs: 1000, origin: 'WEB'}],
-    ['water', {durationMs: 500}, {action: 'WATER_ONCE', durationMs: 500, origin: 'WEB'}],
+    ['water', undefined, {action: 'WATER_ONCE', durationMs: 17000, origin: 'WEB'}],
+    ['water', {durationMs: 5000}, {action: 'WATER_ONCE', durationMs: 5000, origin: 'WEB'}],
+    ['water', {durationMs: 60000}, {action: 'WATER_ONCE', durationMs: 60000, origin: 'WEB'}],
     ['light', {lightOn: false, durationMs: 86_400_000, origin: 'MP'},
       {action: 'SET_LIGHT', lightOn: false, durationMs: 86_400_000, origin: 'MP'}],
     ['light', {lightOn: true}, {action: 'SET_LIGHT', lightOn: true, origin: 'WEB'}],
@@ -235,23 +236,26 @@ test('missing usable ACK returns 202 even without a broker callback, and a later
 test('care profile save and reset publish best-effort configs after commit and still succeed offline', {timeout: 5000}, async t => {
   const {storage, client, sent, http, owner, ack} = await setup(t);
   const {token, user} = await owner();
+  const rules = {...RULES, luxLowThreshold: 50};
+  await http('PUT', '/care-profile', {token, body: {values: {...rules, luxLowThreshold: 75}, expectedRevision: 1}, status: 400});
+  assert.equal(sent.length, 0);
   let savedAtPublish;
   client.onPublish = () => {
     savedAtPublish = storage.database.prepare('SELECT revision FROM care_profiles WHERE user_id = ?').get(user.id).revision;
   };
-  const updated = await http('PUT', '/care-profile', {token, body: {values: RULES, expectedRevision: 1}});
+  const updated = await http('PUT', '/care-profile', {token, body: {values: rules, expectedRevision: 1}});
   const {envelope} = sent[0];
   assert.equal(savedAtPublish, updated.revision);
   assert.equal(envelope.requestId, updated.deviceSyncRequestId);
-  assert.deepEqual(envelope.data, {action: 'UPDATE_CONFIG', config: RULES, origin: 'CARE_PROFILE'});
+  assert.deepEqual(envelope.data, {action: 'UPDATE_CONFIG', config: rules, origin: 'CARE_PROFILE'});
   ack(envelope, 'completed');
   assert.equal((await http('GET', `/commands/${envelope.requestId}`, {token})).status, 'completed');
   await http('PUT', '/care-profile', {token, body: {values: DEFAULT_RULES, expectedRevision: 1}, status: 409});
   assert.equal(sent.length, 1);
 
   client.onPublish = (command, callback) => callback(new Error('private broker failure detail'));
-  const reset = await http('POST', '/care-profile/reset', {token, body: {field: 'waterMaxSec', expectedRevision: 2}});
-  assert.deepEqual(sent[1].envelope.data.config, {...RULES, waterMaxSec: 3});
+  const reset = await http('POST', '/care-profile/reset', {token, body: {field: 'waterDurationSec', expectedRevision: 2}});
+  assert.deepEqual(sent[1].envelope.data.config, {...rules, waterDurationSec: 5});
   const failure = await http('GET', `/commands/${reset.deviceSyncRequestId}`, {token});
   assert.equal(failure.status, 'failed');
   assert.equal(failure.reasonCode, 'MQTT_PUBLISH_FAILED');
@@ -277,6 +281,8 @@ function record(storage, nodeId, bootId, seq, offsetMs, {kind = 'telemetry', sou
 test('confirm-online picks the newest eligible boot per node, audits one transaction and syncs B', async t => {
   const {app, storage, client, sent, http, owner, ack} = await setup(t);
   const {token, user} = await owner();
+  await http('PUT', '/care-profile', {token, body: {values: RULES, expectedRevision: 1}});
+  sent.length = 0;
   for (const nodeId of ['A', 'B', 'C']) {
     record(storage, nodeId, `${nodeId}-old`, 50, -32_000);
     record(storage, nodeId, `${nodeId}-new`, 1, -1000);
@@ -304,7 +310,7 @@ test('confirm-online picks the newest eligible boot per node, audits one transac
   ]);
   assert.ok(confirmed.results.every(result => result.auditId > 0 && !result.safetyConfirmed));
   assert.deepEqual(sent.map(({envelope}) => envelope.data), [
-    {action: 'UPDATE_CONFIG', config: {acceptNewSessions: true}, origin: 'SESSION_CONFIRMATION'}
+    {action: 'UPDATE_CONFIG', config: {acceptNewSessions: true, ...RULES}, origin: 'SESSION_CONFIRMATION'}
   ]);
   assert.equal((await http('GET', `/commands/${confirmed.deviceSyncRequestId}`, {token})).status, 'completed');
   const audits = storage.database.prepare('SELECT * FROM session_confirmations ORDER BY id').all();

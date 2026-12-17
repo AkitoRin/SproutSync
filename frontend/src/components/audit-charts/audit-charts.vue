@@ -1,9 +1,19 @@
 <template>
-	<view class="audit-wrap">
+	<view class="audit-wrap" @click="auditHelpOpen = false">
 		<!-- 图 1：可审计养护构成方形堆叠柱状图（对标图 2 风格） -->
 		<view class="audit-card glass-card">
 			<view class="card-top">
-				<view class="card-title">养护指数审计</view>
+				<view class="card-title-row">
+					<text class="card-title">养护指数审计</text>
+					<help-tip
+						:text="auditFormulaTip"
+						align="left-safe"
+						:width="500"
+						aria-label="养护指数审计算法说明"
+						:open="auditHelpOpen"
+						@update:open="auditHelpOpen = $event"
+					/>
+				</view>
 				<view class="range-seg">
 					<view
 						class="range-btn"
@@ -17,7 +27,6 @@
 					>30 天</view>
 				</view>
 			</view>
-			<view v-if="analytics.formulaNote" class="formula-note num-tabular">{{ analytics.formulaNote }}</view>
 
 			<view class="date-bar">
 				<text class="date-range num-tabular">{{ analytics.rangeText }}</text>
@@ -131,8 +140,11 @@
 </template>
 
 <script>
+import HelpTip from '@/components/help-tip/help-tip.vue'
+
 export default {
 	name: 'audit-charts',
+	components: { HelpTip },
 	props: {
 		analytics: {
 			type: Object,
@@ -145,14 +157,19 @@ export default {
 				breakdown: []
 			})
 		},
-		days: { type: Number, default: 7 }
+		days: { type: Number, default: 7 },
+		dismissTick: { type: Number, default: 0 }
 	},
 	data() {
 		return {
-			selectedIdx: -1
+			selectedIdx: -1,
+			auditHelpOpen: false
 		}
 	},
 	watch: {
+		dismissTick() {
+			this.auditHelpOpen = false
+		},
 		'analytics.daily': {
 			immediate: true,
 			handler(list) {
@@ -176,6 +193,10 @@ export default {
 		firstLabel() { return this.daily.length ? this.daily[0].date : '' },
 		midLabel() { return this.daily.length > 2 ? this.daily[Math.floor(this.daily.length / 2)].date : '' },
 		lastLabel() { return this.daily.length ? this.daily[this.daily.length - 1].date : '' },
+		auditFormulaTip() {
+			const base = (this.analytics && this.analytics.formulaNote) || '满分 100 = 光照达标(40) + 水分舒适(40) + 守护稳定(20)'
+			return `${base}。光照按节点 A（缺失时参考节点 B）当日照度均值与 3000 lx 目标比值折算；水分按有效土壤湿度处于 30%–70% 舒适区的样本占比折算；守护由 B、C 板在线与无故障状态各计 10 分（故障或观察超时单板上限 5 分）。`
+		},
 		avgTotal() {
 			if (!this.daily.length) return '—'
 			const sum = this.daily.reduce((a, b) => a + (b.total || 0), 0)
@@ -250,27 +271,30 @@ export default {
 }
 
 .card-top {
+	position: relative;
+	z-index: 5;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 16rpx;
 }
+.card-title-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 8rpx;
+	min-width: 0;
+}
 .card-title {
+	display: block;
 	font-size: 30rpx;
 	font-weight: 700;
 	color: var(--ink);
+	line-height: 32rpx;
 }
 .card-sub {
 	font-size: 21rpx;
 	color: var(--muted);
 	margin-top: 4rpx;
-}
-.formula-note {
-	font-size: 20rpx;
-	color: var(--muted);
-	margin-top: 12rpx;
-	line-height: 1.4;
-	white-space: nowrap;
 }
 
 .range-seg {

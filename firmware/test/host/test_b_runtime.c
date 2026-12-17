@@ -150,7 +150,7 @@ int main(void)
     assert(SproutSyncNodePublishPending(&mqtt, boot_id, &seq, now_tick) == 0 && state_count == 1);
     assert(SproutSyncNodePublishCycle(&mqtt, boot_id, &seq, now_tick) == 0 && state_count == 2 && telemetry_count == 2);
 
-    SendCommand("runtime-retained", "{\"action\":\"WATER_ONCE\",\"durationMs\":1000}", 1);
+    SendCommand("runtime-retained", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}", 1);
     ControlTick();
     assert(!pump_on);
     fail_ack = 1;
@@ -162,13 +162,13 @@ int main(void)
 
     Guard(0, 0, "SIM", "NORMAL", "ok", "NONE");
     Guard(0, 1, "REAL", "NORMAL", "ok", "NONE");
-    SendCommand("not-ready", "{\"action\":\"WATER_ONCE\",\"durationMs\":1000}", 0);
+    SendCommand("not-ready", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}", 0);
     ControlTick();
     assert(!pump_on && state_snapshot.safety == SPROUTSYNC_SAFETY_INIT);
     assert(SproutSyncControlPeekAck(&controller, &ack) && strcmp(ack.reason, "REJECTED_POT_UNCONFIRMED") == 0);
     assert(SproutSyncNodePublishPending(&mqtt, boot_id, &seq, now_tick) == 0);
     Guard(0, 0, "REAL", "NORMAL", "ok", "NONE");
-    SendCommand("runtime-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":1000}", 0);
+    SendCommand("runtime-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}", 0);
     ControlTick();
     assert(pump_on && !light_on);
     assert(SproutSyncNodePublishPending(&mqtt, boot_id, &seq, now_tick) == 0);

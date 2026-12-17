@@ -44,13 +44,46 @@ Node.js 24 LTS 使用内置 `node:sqlite`，无需另装数据库服务；运行
 
 天气和模型都可选。环境变量见 [`.env.example`](.env.example)。和风使用控制台分配的专属 API Host，模型使用 OpenAI 兼容 Base URL、Key 和模型名。模型请求超时为 10 秒，和风城市解析及实况共享 1.8 秒时限。成功结果才进入缓存。和风已公布契约所用 `/v7/weather/now` 于 2027-06-01 停止服务。[和风 API Host](https://dev.qweather.com/docs/configuration/api-host/) · [弃用公告](https://dev.qweather.com/en/docs/deprecated/)
 
-AI 上下文将过期或质量异常的传感器值置空。规则和模型提示均要求由节点 B 本地裁决硬件动作，遵守开盖联锁、冷却和故障保护。
+AI 上下文将过期或质量异常的传感器值置空。A 板新鲜上报 `quality.soil = calibrating` 时保留 `soilRaw`，湿度百分比仍为空。规则和模型提示均要求由节点 B 本地裁决硬件动作，遵守开盖联锁、冷却和故障保护。
 
 每日评分公式如下。`note` 记录实际采用的样本数、稳定状态数和扣分原因，`breakdown` 按各项窗口总分计算占比，按窗口天数计算日均分。
 
 - **光照 0–40 分。** 优先取有效 A `lux` 的均值，当天没有有效 A 光照时取有效 B `feedbackLux` 均值。均值除以 3000 lx，再乘 40，封顶并四舍五入。`lux` 为所用均值的整数值。
 - **水分 0–40 分。** A 的有效 `soilMoisturePct` 中，30% 到 70%（含端点）的样本占比乘 40，再四舍五入。`soil` 为有效样本均值的整数值。两项遥测均要求对应质量为 `ok`，并排除已知 retained 样本。无有效样本的维度记 0 分，趋势值填 0，由 `note` 标识数据缺失。
 - **守护 0–20 分。** B、C 每节点最多 10 分，按稳定状态条数除以当日有 MQTT 元数据的非 retained 状态条数换算，无状态记 0。B 的 `NORMAL`、`MAINT` 和 C 在 `imu: ok` 时的 `OPEN`、`CLOSED` 可计为稳定，故障状态除外。出现故障状态或事件，或者当日相邻状态间隔、末条状态到统计截止的间隔超过观察窗口，该节点最高 5 分。分数反映历史记录。
+
+## 增强园艺顾问与养护记录
+
+启动时通过 `010_ai_chat_and_memory.sql` 增量迁移。旧版建议和聊天仍使用上表中的协议。增强接口以 `/api/v1` 为前缀，个人请求沿用 `Authorization: Bearer <token>`。实机或个人 SIM 的数据范围取当前用户、来源、舱、绑定版本和植物建档时间。统计从窗口、绑定、建档三者中最晚的时刻算起，按北京时间分日，接口时间为 ISO UTC。
+
+| 请求 | 调用约定 |
+| --- | --- |
+| `GET /care/history?days=14&limit=30&source=REAL` | `days` 可选 7、14、30，默认 7。`limit` 为 1–100，默认 30，仅裁剪按时间倒序的 `events`。另含 `accessState, source, windowDays, observedDays, asOf, summary`。 |
+| `GET /ai/advice?view=enhanced` | 可传 `source, plantName, species, city, lat, lon`。返回 `whisper, cards, model, degraded` 和下文通用字段。天气和模型共用 12 秒总预算。 |
+| `POST /ai/chat?view=enhanced` | JSON 必填 `question`，最多 2000 字。可带 `conversationId, clientTurnId, history, source, plantName, species, weather`。返回 `conversationId, messageId, reply, model, degraded, finishReason, memoryCandidates` 和通用字段，回答最多 800 个 Unicode 码点。 |
+| `POST /ai/chat/stream` | 同一请求体，响应为下文的 SSE。首段和相邻增量等待上限 15 秒，模型总时限 60 秒。 |
+| `GET /ai/conversations`、`POST /ai/conversations` | GET 返回 `{conversations}`。POST 可用空请求体、`{}` 或 `{title}`，返回 `{conversation}`。关闭聊天历史后创建会话返回 409。 |
+| `GET /ai/conversations/:id/messages`、`DELETE /ai/conversations/:id` | 消息按 `seq` 升序返回 `{conversation, messages}`。删除会话同时删除其未确认候选，保留已确认记忆。删除成功统一返回 `{ok:true}`。 |
+| `GET /ai/memories`、`POST /ai/memories` | GET 返回 `{memories}`。POST 接收 `{content, memoryKey?}`，内容 1–120 字，同键更新，立即启用，返回 `{memory}`。 |
+| `PATCH /ai/memories/:id`、`DELETE /ai/memories/:id` | PATCH 至少传 `content` 或 `status` 之一。使用 `active` 确认，`disabled` 停用或忽略，返回 `{memory}`。 |
+| `GET /ai/preferences`、`PATCH /ai/preferences` | 直接返回 `{historyEnabled, memoryEnabled, autoSuggestMemory}`，个人绑定默认全开。PATCH 传任意非空布尔子集。关闭开关保留可管理的已有数据，删除需调用对应 DELETE。 |
+
+增强回答通用字段为 `source, asOf, applyMode, evidence, actions`。`applyMode` 固定为 `advisory_only`。依据项有 `id, kind, title, source, asOf, value, unit, summary`，按类别附带 `nodeId, observedAt, sampleCount, observedDays, windowDays, completed, rejected` 等。`actions` 为后端白名单生成的 `{type,label,target}`，最多三项。`VIEW_HISTORY, VIEW_ANALYTICS, VIEW_DEVICE, VIEW_CALIBRATION, VIEW_CARE_PROFILE` 只作导航。`OPEN_WATER_CONFIRM, OPEN_LIGHT_CONTROL` 仅提示打开已有确认界面。历史消息里的按钮可能过时，打开后应重新获取当前设备状态。所有 AI 路由均不下发命令。
+
+`accessState` 为 `READY` 时可读取个人记录。匿名 `AUTH_REQUIRED`、公共 `DEMO`、未绑定 `BINDING_REQUIRED` 返回空记录和空列表，偏好全关，聊天的 `conversationId` 为 `null`。显式无效凭据返回 401。请求来源与绑定不符时，记录页返回 `SOURCE_MISMATCH` 和空列表，增强问答返回 403。个人账号使用真实绑定的来源，忽略客户端对已有植物档案的覆盖。
+
+`summary` 包含窗口汇总、`last7, previous7, trend, habitProfile`。只有 7 天时后两个对比字段 `previous7, trend` 为 `null`。土壤舒适率为 0–1 比例。日评分沿用上面的公式，均分只计算有观测的日期，并提供完整天数。A 光照和土壤各自需两周每周至少 3 个有效日才能给出变化值。B 的参考照度可补当天均值，不参与 A 的变化率。`habitProfile.watering` 区分请求、完成、拒绝、中止与未确认，只统计匹配当前归属的 B 回执。`lighting` 的观测时长只累加同一启动会话且在观察窗口内连续亮灯的间隔。泵运行观测单列，不能与命令回执相加。
+
+### 流式事件与重试
+
+每条帧的字节格式为 `event: chat\ndata: <ASCII JSON>\n\n`，所有非 ASCII 字符均按 UTF-16 单元转义。拼接网络分片后按空行分帧，再对 `data: ` 后的内容执行 `JSON.parse`。空闲时每 10 秒发送注释 `: ping\n\n`。代理应关闭缓冲和响应变换，保留 SSE 响应头以及已有的来源策略。
+
+1. `context` 提供 `conversationId, messageId, label, asOf`。`thinking` 提供 `label, evidenceCount, evidence`，阶段标签描述工作进度。
+2. 依次拼接 `delta.text`。上游在首段前失败会改用 `local-rules`，各段均标记 `degraded:true`。首段后中断只发终止事件 `error`，包含 `code, message, retryable`。连接已断开时不再尝试写入。
+3. 可选 `memory` 提供 `status: pending` 和 `candidate: {id,memoryKey,content}`。只有 PATCH 确认后才作为长期记忆使用。`done` 携带完整结果元数据，正文由增量拼接。每个事件均有从 1 递增的 `seq`。
+4. 在首帧前，鉴权、参数和并发错误通过 HTTP 状态码返回。开启历史时，每一轮生成独立的 `clientTurnId`，网络重试保留原值，流式和普通接口共用。完成后原样重放已保存内容，更新仍待确认的候选列表。并发返回 `409 TURN_IN_PROGRESS`，同 ID 不同问题返回 `409 TURN_ID_CONFLICT`。已中断的请求返回 `409 TURN_INTERRUPTED`，重新提问需新 ID。
+
+每位用户最多 20 个会话，30 天无活动后过期。每会话保留最近 100 条消息，完成的最近 5 轮和最多 500 字的旧问题摘要可带入模型。中断的回答不进入后续模型上下文。幂等范围限于仍保留的轮次。长期记忆最多 12 条（含停用），另有最多 5 条待确认候选，7 天过期。关闭历史后可使用客户端近期 `history` 继续临时对话。启用模型时，脱敏后的上下文、选择的对话内容和已启用记忆会发送到配置的模型提供方，请勿在问答与记忆中填写凭据。
 
 ## 登录、一舱绑定和个人守护规则
 
@@ -84,19 +117,21 @@ AI 上下文将过期或质量异常的传感器值置空。规则和模型提�
 
 守护规则快照和个性化 AI 响应沿用 `applyMode: "advisory_only"`。已绑定真实舱体的用户更新或重置规则后，后端在 MQTT 在线时尝试向 B 发布 `UPDATE_CONFIG`，同步当前四项规则。保存无需等待发布确认或设备回执。`deviceSyncRequestId` 可用于查询下发结果，离线时为 `null`，规则保存仍返回 `200`。
 
+`009` 迁移将原先 1–3 秒的上限改为自动浇水时长 `waterDurationSec`。旧档案统一从 5 秒开始，保留其余规则、版本号和更新时间。时长允许 5–60 整秒，`waterCooldownSec` 仍为 60–600 秒，按整分钟调整。B 板从实际停泵开始计冷却，手动与自动共用。
+
 ## B 板远程控制
 
 下列 `/api/v1` 接口需要有效 Bearer、非演示账号及已绑定的 REAL 舱 `SS-CHAMBER-B01`。未绑定与 SIM 舱分别返回 `403 CHAMBER_NOT_BOUND` 和 `403 SIM_CHAMBER_NO_HARDWARE`。下发时 MQTT 离线返回 `503 MQTT_NOT_CONNECTED`，历史查询仍可用。
 
 | 请求 | 请求体与行为 |
 |---|---|
-| `POST /commands/water` | `{durationMs?,origin?}`。下发 `WATER_ONCE`，时长为 500–3000 毫秒且受 `waterMaxSec` 限制。默认取 2000 毫秒与规则上限中的较小值 |
+| `POST /commands/water` | `{durationMs?,origin?}`。下发 `WATER_ONCE`，时长为 5000–60000 毫秒，必须是 1000 的整数倍。省略时使用已保存的 `waterDurationSec`，显式时长仅本次生效 |
 | `POST /commands/light` | `{lightOn,durationMs?,autoResume?,origin?}`。下发 `SET_LIGHT`，可选时长为 1000–86400000 毫秒。`autoResume:true` 下发 `UPDATE_CONFIG` 并设置 `autoLight:true` |
 | `POST /commands/stop` | `{resume?,origin?}`。下发 `STOP_ALL`，`resume:true` 下发 `UPDATE_CONFIG` 并设置 `clearStop:true` |
 | `GET /commands/:requestId` | 返回当前舱体的一条命令记录，包含 `command`、`ack`、状态、原因码、实际时长和服务端时间戳 |
 | `GET /commands?limit=20` | 返回 `{commands}`，按下发时间从新到旧列出当前舱体记录。`limit` 允许 1–200 |
 
-手动命令的 `origin` 可取 `MP` 或 `WEB`，默认为 `WEB`。命令以 `pending` 入库，随后发布到 `sproutsync/v1/command/B`，使用 QoS 1、8 秒 TTL 和 `retain:false`。首条匹配的 B 回执入库后返回 `200`，请读取记录中的 `status` 判断执行结果。等待 2.5 秒无回执时返回 `202` 与 `status:"pending"`，后续回执到达时仍会入库。已结束的记录保留终态。
+手动命令的 `origin` 可取 `MP` 或 `WEB`，默认为 `WEB`。命令以 `pending` 入库，随后发布到 `sproutsync/v1/command/B`，使用 QoS 1、8 秒 TTL 和 `retain:false`。TTL 约束启动前的等待时间，已启动的泵由 B 板本地计时。首条匹配的 B 回执入库后返回 `200`，请读取记录中的 `status` 判断执行结果。等待 2.5 秒无回执时返回 `202` 与 `status:"pending"`，后续回执到达时仍会入库。已结束的记录保留终态。
 
 ## 网页扫码登录与控制台
 
@@ -154,7 +189,7 @@ bootId 是本次开机的随机编号。后端先记录候选并保留当前会�
 | `GET /api/v1/devices/sessions` | 返回 A/B/C 的 `active` 会话摘要、`freshCandidates` 和 `hasPendingRebootCandidates` |
 | `POST /api/v1/devices/sessions/confirm-online` | 可传 `{nodes?,evidence?}`。默认检查 A/B/C，按节点选择最新合格候选，在同一事务内更新会话和摘要并写审计。返回每个节点的 `results` 及 `deviceSyncRequestId` |
 
-两个接口均使用与远程命令相同的 REAL 舱体鉴权。候选须在最近 60 秒内收到最高序号对应的非 retained 实时报文，且整个会话没有身份内容冲突。后端以 `user:<id>` 记录操作者和依据。成功升格至少一块板且 MQTT 在线时，后端尝试向 B 下发 `UPDATE_CONFIG`，设置 `acceptNewSessions:true`。`GET /devices` 和 `GET /api/v1/console/overview` 带有 `hasFreshCandidate`、`candidateBootId` 和 `candidateLastSeenAt`。确认后的摘要仍按配置的观察窗口判断新鲜度，状态快照等待确认序号之后的新状态。
+两个接口均使用与远程命令相同的 REAL 舱体鉴权。候选须在最近 60 秒内收到最高序号对应的非 retained 实时报文，且整个会话没有身份内容冲突。后端以 `user:<id>` 记录操作者和依据。成功升格至少一块板且 MQTT 在线时，后端尝试向 B 下发 `UPDATE_CONFIG`，设置 `acceptNewSessions:true`。本次确认包含 B 时，配置中同时带上当前账号的四项守护规则，恢复重启前保存的自动浇水时长等设置。`GET /devices` 和 `GET /api/v1/console/overview` 带有 `hasFreshCandidate`、`candidateBootId` 和 `candidateLastSeenAt`。确认后的摘要仍按配置的观察窗口判断新鲜度，状态快照等待确认序号之后的新状态。
 
 ### 本机 CLI
 

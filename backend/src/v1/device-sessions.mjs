@@ -1,3 +1,4 @@
+import {profileSnapshot} from './care-profile.mjs';
 import {ONLINE_SESSION_WINDOW_MS} from '../storage/sqlite.mjs';
 import {jsonBody} from './request-body.mjs';
 import {RequestError} from './request-error.mjs';
@@ -13,7 +14,7 @@ export function candidateFields(candidate) {
   };
 }
 
-export function registerDeviceSessionRoutes(scope, {hardwareRoute, repository, commands, clock}) {
+export function registerDeviceSessionRoutes(scope, {hardwareRoute, repository, commands, clock, store}) {
   scope.get('/devices/sessions', hardwareRoute, () => {
     const source = 'REAL';
     const active = repository.listActiveSessions({source});
@@ -38,9 +39,14 @@ export function registerDeviceSessionRoutes(scope, {hardwareRoute, repository, c
     const results = repository.confirmOnlineSessions(targets, {
       actor: `user:${userId}`, evidence, confirmedAt: clock()
     });
+    // The board boots with local defaults. Replay the owner's saved settings on B confirmation.
+    const config = {acceptNewSessions: true};
+    if (results.some(result => result.confirmed && result.nodeId === 'B')) {
+      Object.assign(config, profileSnapshot(store.getCareProfile(userId)).values);
+    }
     const deviceSyncRequestId = results.some(result => result.confirmed) ? commands.syncConfig({
       userId, chamberId: request.hardwareChamber.id
-    }, {acceptNewSessions: true}, 'SESSION_CONFIRMATION') : null;
+    }, config, 'SESSION_CONFIRMATION') : null;
     return {source: 'REAL', results, deviceSyncRequestId};
   });
 }

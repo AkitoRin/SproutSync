@@ -1,4 +1,5 @@
 import {createAdvisorService} from './advisor.mjs';
+import {registerAiRoutes} from './ai-routes.mjs';
 import {careAnalytics} from './analytics.mjs';
 import {createAuthService} from './auth.mjs';
 import {profileSnapshot} from './care-profile.mjs';
@@ -47,11 +48,10 @@ export function registerV1Routes(app, {config, repository, fetchImpl, clock, tim
   }
 
   app.get('/api/v1/weather', {schema: {querystring: objectSchema(weatherQuery)}}, request => getWeather(request.query));
-  app.get('/api/v1/ai/advice', {
-    schema: {querystring: objectSchema({source, ...plant, ...location})}
-  }, (request, reply) => advisor.advice(request.query, personalization(request, reply)));
-  app.post('/api/v1/ai/chat', {
-    schema: {body: objectSchema({
+  registerAiRoutes(app, {config, repository, clock, timeoutSignal, upstream, getWeather, fetchImpl,
+    auth, chambers, store, advisor, personalization}, {
+    source, advice: {source, ...plant, ...location},
+    chat: {
       source, ...plant,
       question: {...nonblankText, maxLength: 2000},
       history: {type: 'array', items: objectSchema({
@@ -61,8 +61,8 @@ export function registerV1Routes(app, {config, repository, fetchImpl, clock, tim
         city: namedText, label: namedText, source: namedText,
         temp: {type: ['number', 'null']}, humidity: {type: ['number', 'null'], minimum: 0, maximum: 100}
       }), {type: 'null'}]}
-    }, ['question'])}
-  }, (request, reply) => advisor.chat(request.body, personalization(request, reply)));
+    }
+  });
   app.get('/api/v1/analytics', {
     schema: {querystring: objectSchema({days: {type: 'integer', enum: [7, 30]}, source})}
   }, request => careAnalytics(repository, {...request.query, now: clock(), maxAgeMs: config.observationMaxAgeMs}));

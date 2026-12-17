@@ -3,7 +3,7 @@
 	<view></view>
 	<!-- #endif -->
 	<!-- #ifndef H5 -->
-	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }">
+	<view class="dewy-canvas tab-page-pad" :class="{ 'reduce-motion': reduceMotion }" @click="helpDismissTick += 1">
 		<view class="ambient-orb ambient-orb--sun orb-1"></view>
 
 		<top-bar>
@@ -13,24 +13,46 @@
 		</top-bar>
 
 		<view class="content">
+			<!-- 设备同步与数据状态条（静默轮询不闪烁，仅在手动点击刷新时旋转图标） -->
+			<view class="record-sync-bar">
+				<view class="record-sync-left">
+					<view class="record-sync-dot" :class="syncDotClass"></view>
+					<text class="record-sync-text num-tabular">{{ recordSyncText }}</text>
+				</view>
+				<view v-if="isRealMode" class="record-refresh-pill" hover-class="btn-press" @click="onManualRefresh">
+					<ui-icon
+						name="refresh"
+						:size="24"
+						color="#171918"
+						:spin="manualRefreshing && !reduceMotion"
+					/>
+					<text class="record-refresh-label">{{ manualRefreshing ? '刷新中' : '刷新' }}</text>
+				</view>
+			</view>
+
 			<!-- 图 2 + 图 3 同款可审计构成柱图 & 多维折线图 -->
 			<audit-charts
 				v-if="analytics && analytics.daily.length"
 				:analytics="analytics"
 				:days="days"
+				:dismiss-tick="helpDismissTick"
 				@change-days="onChangeDays"
 			/>
 			<view v-else class="audit-empty glass-card">{{ isRealMode ? '暂无实测养护记录' : '养护记录加载中…' }}</view>
 
-			<!-- 近期养护记录时间线 -->
+			<!-- 近期养护事件（默认展示最近 6 条，点右侧「更多」进台账查看完整记录） -->
 			<view class="section-head">
 				<text class="section-title">近期养护事件</text>
-				<text class="section-badge" :class="{ real: isRealMode }">
-					{{ isRealMode ? (diaryList.length ? '实测记录' : '暂无实测记录') : '演示记录' }}
-				</text>
+				<view class="more-btn" hover-class="btn-press" @click="goEventsPage">
+					<text class="more-text">更多</text>
+					<ui-icon name="chevron" :size="20" color="#767e79" />
+				</view>
 			</view>
 
 			<diary-item v-for="item in diaryList" :key="item.id" :item="item" />
+			<view v-if="!diaryList.length" class="events-empty glass-card">
+				<text class="events-empty-txt">暂无近期养护事件，设备运行或浇水后会自动记录。</text>
+			</view>
 
 			<!-- 折叠详细环境读数 -->
 			<view v-if="liveStatusText" class="offline-note">{{ liveStatusText }}</view>
@@ -44,12 +66,13 @@
 
 <script>
 import * as mock from '@/utils/mock.js'
-import { offlineNodeLabel } from '@/utils/format.js'
+import * as format from '@/utils/format.js'
 import * as motion from '@/utils/motion.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
+import { mapCareEventToDiaryItem, normalizeDemoDiaryItem } from '@/utils/events.js'
 import { emptyLiveSensor, expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
-import { fetchAnalyticsService } from '@/api/services.js'
+import { fetchAnalyticsService, fetchCareHistoryService } from '@/api/services.js'
 
 // #ifdef H5
 import { getAuthToken } from '@/api/account.js'
@@ -60,6 +83,7 @@ import FloatingDock from '@/components/floating-dock/floating-dock.vue'
 import AuditCharts from '@/components/audit-charts/audit-charts.vue'
 import DiaryItem from '@/components/diary-item/diary-item.vue'
 import DataPanel from '@/components/data-panel/data-panel.vue'
+import UiIcon from '@/components/ui-icon/ui-icon.vue'
 
 export default {
 	name: 'detail-page',
@@ -68,7 +92,8 @@ export default {
 		FloatingDock,
 		AuditCharts,
 		DiaryItem,
-		DataPanel
+		DataPanel,
+		UiIcon
 	},
 	// #ifdef H5
 	created() {
@@ -84,16 +109,33 @@ export default {
 			plant: profile.DEFAULT_PROFILE,
 			days: 7,
 			analytics: null,
+			careHistory: null,
 			reduceMotion: false,
 			dataMode: 'real',
+			helpDismissTick: 0,
 			baseUrl: '',
 			liveOverview: null,
-			liveError: false
+			liveError: false,
+			manualRefreshing: false
 		}
 	},
 	computed: {
 		isRealMode() {
 			return this.dataMode === 'real'
+		},
+		syncDotClass() {
+			if (!this.isRealMode) return 'is-demo'
+			if (this.liveError) return 'is-err'
+			if (this.liveOverview?.onlineCount === 3) return 'is-ok'
+			return 'is-wait'
+		},
+		recordSyncText() {
+			if (!this.isRealMode) return '演示预览数据 · 可在「我的」切换实机'
+			if (this.liveError) return '暂未连上后端 · 保留上次观测'
+			const lastAt = this.liveOverview?.sensor?.lastUpdatedAt
+			const clock = format.clockTime(lastAt)
+			if (clock) return `最近观测 ${clock}`
+			return this.liveOverview ? '等待设备上报' : '正在接入实机记录…'
 		},
 		liveStatusText() {
 			if (!this.isRealMode) return ''
@@ -104,10 +146,12 @@ export default {
 		diaryList() {
 			if (!this.isRealMode) {
 				const name = this.plant.name || '沐芽'
-				return mock.DIARY.map((item) => ({
-					...item,
-					text: item.text.replace(/沐芽/g, name)
-				}))
+				return mock.DIARY.slice(0, 6).map((item) => normalizeDemoDiaryItem(item, name))
+			}
+			const now = Date.now()
+			const remoteEvents = Array.isArray(this.careHistory?.events) ? this.careHistory.events : []
+			if (remoteEvents.length) {
+				return remoteEvents.slice(0, 6).map((ev) => mapCareEventToDiaryItem(ev, now))
 			}
 			const liveEntries = []
 			const live = this.liveOverview
@@ -120,7 +164,7 @@ export default {
 					date: this.formatShortTime(b.latest.receivedAt),
 					text: `补光区参考光照 ${Math.round(feedbackLux)} lx。`,
 					mood: feedbackLux < 2000 ? 'lowLight' : 'happy',
-					tag: '实测'
+					tag: '设备观测'
 				})
 			}
 			if (c.online && (coverState !== 'UNKNOWN' || pitchDeg != null)) {
@@ -134,10 +178,10 @@ export default {
 					date: this.formatShortTime(c.lastSeenAt),
 					text: pitchDeg == null ? coverText : `${coverText} · 俯仰 ${pitchDeg.toFixed(1)}°`,
 					mood: coverState === 'CLOSED' ? 'happy' : 'maint',
-					tag: '实测'
+					tag: '设备观测'
 				})
 			}
-			return liveEntries
+			return liveEntries.slice(0, 6)
 		},
 		rawRows() {
 			if (!this.isRealMode) return mock.RAW_DATA
@@ -151,21 +195,16 @@ export default {
 						label,
 						value: '—',
 						quality: node?.hasHistory ? 'stale' : 'offline',
-						status: offlineNodeLabel(id, node)
+						status: format.offlineNodeLabel(id, node)
 					}
 				}
 				return { label, value, quality, status: quality === 'stale' ? '读数已过期' : '' }
 			}
 			const coverText = { CLOSED: '已闭合', OPEN: '已打开' }[s.coverState] || '—'
 			const angle = (value) => value == null ? '—' : value.toFixed(2) + '°'
-			const climate = [
-				s.temperatureC == null ? '—' : `${s.temperatureC}°C`,
-				s.humidityPct == null ? '—' : `${s.humidityPct}%`
-			]
 			return [
 				row('A', '环境光照', s.lux == null ? '—' : `${s.lux.toFixed(1)} lx`, q.lux),
-				row('A', '土壤湿度', s.soilMoisturePct == null ? '—' : `${Math.round(s.soilMoisturePct)} %`, q.soil),
-				row('A', '空气温湿度', climate.every((part) => part === '—') ? '—' : climate.join(' / '), q.air),
+				row('A', '土壤湿度', s.soilMoisturePct == null ? (q.soil === 'calibrating' && s.soilRaw != null ? `原始值 ${s.soilRaw}` : '—') : `${Math.round(s.soilMoisturePct)} %`, q.soil),
 				row('B', '补光区参考光照', s.feedbackLux == null ? '—' : `${s.feedbackLux.toFixed(1)} lx`, q.feedbackLux),
 				row('C', '舱盖状态', coverText, coverText === '—' ? 'invalid' : 'ok'),
 				row('C', '舱盖倾角', s.pitchDeg == null && s.rollDeg == null ? '—' : `${angle(s.pitchDeg)} / ${angle(s.rollDeg)}`, q.imu)
@@ -198,6 +237,7 @@ export default {
 		this.liveOverview = expireLiveOverview(this.liveOverview)
 		this.loadLiveOverview()
 		this.loadAnalytics()
+		this.loadCareHistory()
 		this.stopTimer()
 		if (this.isRealMode) {
 			this._pollTimer = setInterval(() => {
@@ -206,7 +246,10 @@ export default {
 			}, 4000)
 		}
 	},
-	onHide() { this.stopTimer() },
+	onHide() {
+		this.helpDismissTick += 1
+		this.stopTimer()
+	},
 	onUnload() { this.stopTimer() },
 	// #endif
 	methods: {
@@ -214,8 +257,30 @@ export default {
 			clearInterval(this._pollTimer)
 			this._pollTimer = null
 		},
-		async loadLiveOverview() {
-			if (!this.isRealMode || this._liveRequest) return
+		async onManualRefresh() {
+			if (!this.isRealMode || this.manualRefreshing) return
+			haptics.tapLight()
+			this.manualRefreshing = true
+			const startedAt = Date.now()
+			try {
+				await Promise.all([
+					this.loadLiveOverview(true),
+					this.loadAnalytics(),
+					this.loadCareHistory()
+				])
+				const rest = 420 - (Date.now() - startedAt)
+				if (rest > 0) await new Promise((r) => setTimeout(r, rest))
+				uni.showToast({
+					title: this.liveError ? '刷新失败，保留上次观测' : '记录已刷新',
+					icon: 'none',
+					duration: 1400
+				})
+			} finally {
+				this.manualRefreshing = false
+			}
+		},
+		async loadLiveOverview(force = false) {
+			if (!this.isRealMode || (this._liveRequest && !force)) return
 			const request = {}
 			this._liveRequest = request
 			try {
@@ -226,7 +291,6 @@ export default {
 				}
 			} catch (e) {
 				if (this._liveRequest === request) {
-					this.liveOverview = null
 					this.liveError = true
 				}
 			} finally {
@@ -238,11 +302,27 @@ export default {
 			const analytics = await fetchAnalyticsService({ days, source: isRealMode ? 'REAL' : 'SIM' })
 			if (this.days === days && this.isRealMode === isRealMode && this.baseUrl === baseUrl) this.analytics = analytics
 		},
+		async loadCareHistory() {
+			const { days, isRealMode, baseUrl } = this
+			if (!isRealMode) {
+				this.careHistory = null
+				return
+			}
+			const history = await fetchCareHistoryService({ days, limit: 25, source: 'REAL' })
+			if (this.days === days && this.isRealMode === isRealMode && this.baseUrl === baseUrl) {
+				this.careHistory = history
+			}
+		},
 		onChangeDays(d) {
 			if (this.days === d) return
 			haptics.tapLight()
 			this.days = d
 			this.loadAnalytics()
+			this.loadCareHistory()
+		},
+		goEventsPage() {
+			haptics.tapLight()
+			uni.navigateTo({ url: '/pages/events/events' })
 		},
 		formatShortTime(iso) {
 			if (!iso) return '--:--'
@@ -267,6 +347,56 @@ export default {
 	padding: 10rpx 30rpx 0;
 }
 
+.record-sync-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16rpx;
+	min-height: 52rpx;
+	margin: 4rpx 4rpx 18rpx;
+}
+.record-sync-left {
+	display: flex;
+	align-items: center;
+	gap: 10rpx;
+	min-width: 0;
+}
+.record-sync-dot {
+	width: 12rpx;
+	height: 12rpx;
+	border-radius: 50%;
+	flex-shrink: 0;
+	background: var(--faint);
+}
+.record-sync-dot.is-ok { background: var(--pine); }
+.record-sync-dot.is-wait { background: var(--amber); }
+.record-sync-dot.is-err { background: var(--clay); }
+.record-sync-dot.is-demo { background: var(--cobalt); }
+.record-sync-text {
+	font-size: 22rpx;
+	color: var(--muted);
+	line-height: 1.35;
+}
+.record-refresh-pill {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8rpx;
+	height: 48rpx;
+	padding: 0 18rpx;
+	border-radius: 999rpx;
+	background: #ffffff;
+	border: 1rpx solid var(--line);
+	box-sizing: border-box;
+	flex-shrink: 0;
+}
+.record-refresh-label {
+	font-size: 21rpx;
+	font-weight: 600;
+	color: var(--ink);
+	line-height: 1;
+}
+
 .section-head {
 	display: flex;
 	align-items: center;
@@ -274,15 +404,28 @@ export default {
 	margin: 34rpx 4rpx 16rpx;
 }
 .section-title { font-size: 28rpx; font-weight: 700; color: var(--ink); }
-.section-badge {
-	font-size: 20rpx;
-	font-weight: 600;
-	color: var(--muted);
-	background: #efeee8;
-	padding: 4rpx 14rpx;
+.more-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4rpx;
+	padding: 6rpx 10rpx 6rpx 16rpx;
 	border-radius: 999rpx;
 }
-.section-badge.real { color: var(--pine-deep); background: var(--pine-soft); }
+.more-text {
+	font-size: 23rpx;
+	font-weight: 600;
+	color: var(--muted);
+	line-height: 1;
+}
+.events-empty {
+	padding: 28rpx 24rpx;
+	text-align: center;
+	margin-bottom: 18rpx;
+}
+.events-empty-txt {
+	font-size: 23rpx;
+	color: var(--muted);
+}
 .audit-empty { padding: 26rpx; color: var(--muted); font-size: 24rpx; }
 .offline-note { margin: 22rpx 4rpx 0; font-size: 22rpx; color: var(--clay-deep); line-height: 1.5; }
 </style>

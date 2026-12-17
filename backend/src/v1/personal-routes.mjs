@@ -73,7 +73,7 @@ export function registerPersonalRoutes(app, {auth, store, chambers, qr, consoleR
 
     const hardwareRoute = {...protectedRoute, preHandler: requireRealHardware};
     registerCommandRoutes(scope, {hardwareRoute, commands, commandStore: repository.commands, personalStore: store});
-    registerDeviceSessionRoutes(scope, {hardwareRoute, repository, commands, clock});
+    registerDeviceSessionRoutes(scope, {hardwareRoute, repository, commands, clock, store});
 
     function saveRules(request) {
       const id = userId(request);

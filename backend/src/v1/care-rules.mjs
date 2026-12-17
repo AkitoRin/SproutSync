@@ -30,6 +30,10 @@ function lightAdvice({A, B}, targetLux = LIGHT_TARGET_LUX) {
 function waterAdvice(A, dryThreshold = SOIL_MIN) {
   const soil = A?.data.soilMoisturePct;
   if (soil == null) {
+    if (A?.quality.soil === 'calibrating' && A.data.soilRaw != null) {
+      return {badge: '探头待标定', summary: `探头已连接，原始值 ${A.data.soilRaw}，尚未完成标定。`,
+        action: '先完成干湿标定，暂不能用原始值推算湿度或决定浇水。'};
+    }
     const missing = A?.quality.soil === 'not_installed';
     return {
       badge: missing ? '探头待接入' : '暂无有效读数',
@@ -45,10 +49,11 @@ function waterAdvice(A, dryThreshold = SOIL_MIN) {
   };
 }
 
-function guardAdvice({state, coverState}) {
+function guardAdvice({state, coverState, potTilt}) {
   const executor = state.B?.observedFresh ? state.B.data : {};
   const action = '等待节点 B 本地保护判定；开盖、冷却或故障期间遵守本地限制。';
   if (hasStateFault(executor)) return {badge: '故障上报', summary: '节点 B 上报故障，请现场检查。', action};
+  if (potTilt?.state === 'TIPPED') return {badge: '花盆倾倒', summary: '节点 C 报告倾倒，请现场扶正并检查。', action};
   if (coverState === 'OPEN' || executor.safetyMode === 'MAINT') {
     return {badge: '维护期间', summary: '收到开盖或维护状态上报。', action};
   }

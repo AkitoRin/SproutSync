@@ -264,6 +264,9 @@
 								@click="onHardwareAction(action.key)"
 							>{{ action.label }}</button>
 						</view>
+						<water-duration v-if="showWaterEditor" :initial="careRules.waterDurationSec"
+							@cancel="showWaterEditor = false" @confirm="confirmManualWater" />
+						<text v-if="waterFeedback" class="hardware-state" role="status">{{ waterFeedback }}</text>
 						<text v-if="commandError" class="hardware-error" role="status">{{ commandError }}</text>
 						<view class="hardware-history">
 							<text class="hardware-history-title">最近指令与 B 板 ACK</text>
@@ -352,8 +355,8 @@
 										<text class="ac-num mono" :class="{ 'is-warn': alertsList.length > 0 }">{{ alertsList.length }} 条</text>
 									</view>
 									<view class="ac-cell">
-										<text class="ac-lbl">单次水泵红线</text>
-										<text class="ac-num mono">≤ {{ careRules.waterMaxSec }} 秒</text>
+										<text class="ac-lbl">自动浇水时长</text>
+										<text class="ac-num mono">{{ careRules.waterDurationSec }} 秒</text>
 									</view>
 									<view class="ac-link" @click="switchNav('devices')">查看三板详情 →</view>
 								</view>
@@ -607,7 +610,7 @@
 						<view class="page-head">
 							<view>
 								<text class="page-title">舱体与自动守护规则</text>
-								<text class="page-sub">修改规则后顶部弹出 5 秒撤销确认条；硬件安全红线（≤ 3s 水泵 / ≥ 1 min 冷却 / 开盖停泵）由板 B 独立兜底</text>
+								<text class="page-sub">修改后有 5 秒可撤销。B 板单次浇水最长 60 秒，停泵后至少冷却 1 分钟。</text>
 							</view>
 						</view>
 
@@ -670,7 +673,9 @@
 
 									<text class="rc-note">{{ spec.safetyNote }}</text>
 
-									<view class="rc-controls">
+									<water-duration v-if="spec.key === 'waterDurationSec'" :initial="careRules.waterDurationSec"
+										confirm-label="保存时长" cancel-label="还原输入" @confirm="setWaterRule" />
+									<view v-else class="rc-controls">
 										<view class="rc-stepper">
 											<view
 												class="rc-step-btn"
@@ -803,6 +808,7 @@
 </template>
 
 <script>
+import WaterDuration from '@/components/water-duration/water-duration.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 import UndoBanner from '@/components/undo-banner/undo-banner.vue'
 import * as format from '@/utils/format.js'
@@ -819,6 +825,7 @@ import {
 	CARE_RULE_SPECS,
 	formatRuleValue,
 	isDefaultCareRules,
+	stepCareRuleValue,
 	getAuthToken,
 	getCachedUser,
 	getCachedChamber,
@@ -839,10 +846,12 @@ import {
 import {
 	HARDWARE_ACTIONS,
 	canOperateBoardB,
+	configSyncFeedback,
 	formatSessionConfirmation,
 	formatCommandAction,
 	formatCommandReceipt,
 	formatHardwareError,
+	waitForCommandReceipt,
 	sendHardwareAction
 } from '@/utils/hardware.js'
 
@@ -867,7 +876,7 @@ function formatTimeShort(iso) {
 
 export default {
 	name: 'web-console',
-	components: { UiIcon, UndoBanner },
+	components: { WaterDuration, UiIcon, UndoBanner },
 	props: {
 		initialNav: { type: String, default: 'overview' }
 	},
@@ -883,6 +892,8 @@ export default {
 			// 控制台数据
 			overview: null,
 			hardwareActions: HARDWARE_ACTIONS,
+			showWaterEditor: false,
+			waterFeedback: '',
 			confirmingSessions: false,
 			commandBusy: false,
 			stopBusy: false,
@@ -1145,7 +1156,7 @@ export default {
 				{
 					nodeId: 'A',
 					title: '环境采集板 A',
-					role: 'BH1750 光照 · 土壤湿度 · 温湿度',
+					role: 'BH1750 光照 · 电容式土壤湿度',
 					isHub: false,
 					fresh: freshA,
 					seqText: latA.seq != null ? `#${latA.seq}` : '—',
@@ -1153,9 +1164,7 @@ export default {
 					receivedAtText: formatTimeShort(latA.receivedAt),
 					metrics: [
 						{ label: '环境光照', value: latA.lux != null ? `${Number(latA.lux).toFixed(1)} lx` : '—' },
-						{ label: '土壤湿度', value: latA.soilMoisturePct != null ? `${Math.round(latA.soilMoisturePct)}%` : '待接入' },
-						{ label: '空气温度', value: latA.temperatureC != null ? `${latA.temperatureC} °C` : '待接入' },
-						{ label: '空气湿度', value: latA.humidityPct != null ? `${latA.humidityPct}%` : '待接入' }
+						{ label: '土壤湿度', value: latA.soilMoisturePct != null ? `${Math.round(latA.soilMoisturePct)}%` : (latA.soilRaw != null ? `原始 ADC ${latA.soilRaw}` : '待标定') }
 					]
 				},
 				{
@@ -1249,15 +1258,6 @@ export default {
 					note: `偏干线 ${this.careRules.soilDryThresholdPct}%`
 				},
 				{
-					key: 'air',
-					label: '空气温湿度 (temperatureC / humidityPct)',
-					node: 'NODE A',
-					value: s.temperatureC != null ? `${s.temperatureC}°C / ${s.humidityPct != null ? s.humidityPct + '%' : '—'}` : '待接入',
-					qualityLabel: format.qualityLabel(q.air || 'not_installed'),
-					tone: mapTone(q.air || 'not_installed'),
-					note: '室内微气候参考通道'
-				},
-				{
 					key: 'cover',
 					label: '舱盖状态与倾角 (coverState / pitch / roll)',
 					node: 'NODE C',
@@ -1273,7 +1273,7 @@ export default {
 					value: `${s.safetyMode || 'INIT'} / ${s.pumpMode || 'IDLE'}`,
 					qualityLabel: s.safetyMode === 'FAULT' ? '故障保护' : '本地红线在线',
 					tone: s.safetyMode === 'FAULT' ? 'clay' : 'pine',
-					note: `单次 ≤ ${this.careRules.waterMaxSec}s · 冷却 ≥ ${Math.round(this.careRules.waterCooldownSec / 60)} min`
+					note: `自动浇水 ${this.careRules.waterDurationSec}s · 冷却 ≥ ${Math.round(this.careRules.waterCooldownSec / 60)} min`
 				}
 			]
 		},
@@ -1424,8 +1424,6 @@ export default {
 					if (d.lux != null) parts.push(`光照 ${Math.round(d.lux)} lx`)
 					if (d.feedbackLux != null) parts.push(`参考光照 ${Math.round(d.feedbackLux)} lx`)
 					if (d.soilMoisturePct != null) parts.push(`土壤 ${Math.round(d.soilMoisturePct)}%`)
-					if (d.temperatureC != null) parts.push(`${d.temperatureC}°C`)
-					if (d.humidityPct != null) parts.push(`湿度 ${d.humidityPct}%`)
 					if (d.pitchDeg != null) parts.push(`倾角 ${Number(d.pitchDeg).toFixed(1)}°/${Number(d.rollDeg || 0).toFixed(1)}°`)
 					detail = detail || (parts.length ? parts.join(' · ') : `boot ${item.bootId || '—'}`)
 					category = `遥测 · 板 ${node || '?'}`
@@ -1504,21 +1502,36 @@ export default {
 				if (this._commandListRequest === request) this._commandListRequest = null
 			}
 		},
-		async onHardwareAction(key) {
+		confirmManualWater(seconds) {
+			this.onHardwareAction('water', seconds)
+		},
+		async onHardwareAction(key, seconds) {
 			const emergencyStop = key === 'stop'
 			if (!this._consoleActive || !this.showHardwareControls || this.stopBusy || (this.commandBusy && !emergencyStop)) return
 			if (!getAuthToken()) {
 				this.redirectToLogin()
 				return
 			}
+			if (key === 'water' && seconds === undefined) {
+				this.showWaterEditor = true
+				this.waterFeedback = ''
+				return
+			}
+			this.showWaterEditor = false
 			const busyKey = emergencyStop ? 'stopBusy' : 'commandBusy'
 			this[busyKey] = true
 			this.commandError = ''
 			try {
-				const record = await sendHardwareAction(key, { origin: 'WEB' })
+				const record = await sendHardwareAction(key, { origin: 'WEB', durationMs: key === 'water' ? seconds * 1000 : undefined })
 				if (!this._consoleActive) return
 				if (!this.recentCommands.some((item) => item.requestId === record.requestId)) {
 					this.recentCommands = [record, ...this.recentCommands].slice(0, 20)
+				}
+				if (key === 'water') {
+					const final = await waitForCommandReceipt(record, () => this._consoleActive, progress => {
+						this.waterFeedback = progress
+					})
+					if (this._consoleActive) this.waterFeedback = formatCommandReceipt(final)
 				}
 			} catch (error) {
 				if (!this._consoleActive) return
@@ -1539,8 +1552,9 @@ export default {
 			this.confirmingSessions = true
 			try {
 				const res = await confirmOnlineDeviceSessions()
+				const feedback = res.results.some(r => r.confirmed && r.nodeId === 'B') ? await configSyncFeedback(res) : ''
 				if (!this._consoleActive) return
-				uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+				uni.showToast({ title: [formatSessionConfirmation(res.results), feedback].filter(Boolean).join(' · '), icon: 'none', duration: 2400 })
 				this.loadConsoleData(false, true)
 				this.loadRecentCommands(true)
 			} catch (error) {
@@ -1687,14 +1701,16 @@ export default {
 
 		/* ==================== 守护规则编辑 + 5 秒撤销缓冲 ==================== */
 		adjustRuleByStep(spec, dir) {
-			const cur = Number(this.careRules[spec.key] != null ? this.careRules[spec.key] : spec.defaultVal)
-			const next = cur + dir * spec.step
-			if (next < spec.min || next > spec.max) return
+			const next = stepCareRuleValue(spec, this.careRules[spec.key], dir)
+			if (next == null) return
 			this.stageRuleChange(
 				Object.assign({}, this.careRules, { [spec.key]: next }),
 				'update',
 				`已更新「${spec.label}」为 ${formatRuleValue(spec, next)}`
 			)
+		},
+		setWaterRule(seconds) {
+			this.setRulePreset(this.ruleSpecs.find(spec => spec.key === 'waterDurationSec'), seconds)
 		},
 		setRulePreset(spec, pv) {
 			if (Number(this.careRules[spec.key]) === pv) return
@@ -1749,6 +1765,8 @@ export default {
 					this.careRules = Object.assign({}, res.values)
 					this.careRevision = Number(res.revision || this.careRevision)
 				}
+				const feedback = await configSyncFeedback(res)
+				if (feedback) uni.showToast({ title: feedback, icon: 'none' })
 			} catch (e) {
 				if (e && e.statusCode === 409) {
 					const fresh = getLocalCareRules()

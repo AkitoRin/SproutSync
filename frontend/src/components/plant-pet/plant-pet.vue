@@ -1,15 +1,23 @@
 <template>
-	<view class="pet-wrap" :class="{ 'is-lit': lightOn, 'is-maint': stateKey === 'maint' }">
-		<!-- 温柔对话气泡（始终浮于光束之上） -->
-		<view v-if="bubbleText" class="bubble" :class="{ 'bubble-pop': anim === 'pat' || anim === 'water' }">
+	<view class="pet-wrap" :class="{ 'is-lit': lightOn, 'is-maint': stateKey === 'maint', 'no-motion': reduceMotion }">
+		<!-- 从植物头顶冒出的温柔对话气泡（带小尾巴 + 文本切换弹出动效） -->
+		<view
+			v-if="bubbleText"
+			class="bubble"
+			:class="{
+				'bubble-emerge': bubbleEmerging && !reduceMotion,
+				'bubble-pop': (anim === 'pat' || anim === 'water') && !reduceMotion
+			}"
+		>
 			<text class="bubble-text">{{ bubbleText }}</text>
+			<view class="bubble-tail"></view>
 		</view>
 
-		<!-- 整盆舞台：光束、水滴、微光粒子与三层手绘插画统一对齐 -->
-		<view class="pet-stage-box">
-			<!-- 补光开启时的柔和暖金色光束（从气泡下方干净洒下） -->
-			<view v-if="lightOn" class="lamp-halo"></view>
-			<view v-if="lightOn" class="lamp-beam"></view>
+		<!-- 整盆舞台：按生长阶段动态贴合气泡，消除上方空白间隙 -->
+		<view class="pet-stage-box" :style="stageBoxStyle">
+			<!-- 补光开启时的柔和暖金色光束 -->
+			<view v-if="lightOn" class="lamp-halo" :style="haloStyle"></view>
+			<view v-if="lightOn" class="lamp-beam" :style="beamStyle"></view>
 
 			<!-- 浇水水滴与涟漪 -->
 			<template v-if="anim === 'water'">
@@ -69,6 +77,13 @@ const STAGE_SRC = {
 	mature: '/static/pet/plant-mature.svg'
 }
 
+// 依据各阶段 SVG 实际叶冠顶部高度（基于 268x402rpx 等比画布）对齐气泡底部
+const STAGE_CROWN_RPX = {
+	sprout: 178,
+	grow: 124,
+	mature: 92
+}
+
 export default {
 	name: 'plant-pet',
 	components: { UiIcon },
@@ -81,9 +96,48 @@ export default {
 		lightOn: { type: Boolean, default: false },
 		reduceMotion: { type: Boolean, default: false }
 	},
+	data() {
+		return {
+			bubbleEmerging: false
+		}
+	},
+	watch: {
+		bubbleText(next, prev) {
+			if (!next || next === prev || this.reduceMotion) return
+			if (this._emergeStartTimer) clearTimeout(this._emergeStartTimer)
+			if (this._emergeEndTimer) clearTimeout(this._emergeEndTimer)
+			this.bubbleEmerging = false
+			this._emergeStartTimer = setTimeout(() => {
+				this.bubbleEmerging = true
+				this._emergeEndTimer = setTimeout(() => {
+					this.bubbleEmerging = false
+				}, 360)
+			}, 16)
+		}
+	},
+	beforeUnmount() {
+		if (this._emergeStartTimer) clearTimeout(this._emergeStartTimer)
+		if (this._emergeEndTimer) clearTimeout(this._emergeEndTimer)
+	},
 	computed: {
 		plantSrc() {
 			return STAGE_SRC[this.stage] || STAGE_SRC.grow
+		},
+		crownTopRpx() {
+			return STAGE_CROWN_RPX[this.stage] || STAGE_CROWN_RPX.grow
+		},
+		stageBoxStyle() {
+			// 让不同阶段的叶冠顶部距气泡尾巴稳定保持约 16rpx 呼吸感
+			const pullUp = Math.max(0, this.crownTopRpx - 22)
+			return { marginTop: `-${pullUp}rpx` }
+		},
+		haloStyle() {
+			const top = Math.max(12, this.crownTopRpx - 26)
+			return { top: `${top}rpx` }
+		},
+		beamStyle() {
+			const top = Math.max(18, this.crownTopRpx - 20)
+			return { top: `${top}rpx`, height: `${392 - top}rpx` }
 		},
 		petClass() {
 			return [
@@ -128,7 +182,7 @@ export default {
 	width: 100%;
 	display: flex;
 	justify-content: center;
-	margin-top: -36rpx;
+	transition: margin-top 260ms ease;
 }
 
 /* 补光暖光束（干净起始于植物顶冠上方，不侵入气泡） */
@@ -163,23 +217,58 @@ export default {
 	50% { opacity: 1; }
 }
 
-/* 气泡 */
+/* 气泡（贴合叶冠上方，从植物口中弹出） */
 .bubble {
 	position: relative;
 	z-index: 12;
-	max-width: 560rpx;
-	margin-bottom: 6rpx;
-	background: rgba(255, 255, 255, 0.88);
+	max-width: 536rpx;
+	margin-bottom: 14rpx;
+	background: rgba(255, 255, 255, 0.92);
 	backdrop-filter: blur(18px);
 	-webkit-backdrop-filter: blur(18px);
 	border: 1rpx solid rgba(255, 255, 255, 0.96);
-	border-radius: 30rpx 30rpx 30rpx 10rpx;
-	padding: 16rpx 26rpx;
+	border-radius: 30rpx;
+	padding: 14rpx 24rpx;
 	box-shadow: 0 10rpx 24rpx rgba(22, 58, 39, 0.08), inset 0 2rpx 0 #ffffff;
+	transform-origin: 50% 108%;
 	transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+.bubble-tail {
+	position: absolute;
+	left: 50%;
+	bottom: -7rpx;
+	width: 16rpx;
+	height: 16rpx;
+	background: rgba(255, 255, 255, 0.95);
+	border-right: 1rpx solid rgba(23, 25, 24, 0.05);
+	border-bottom: 1rpx solid rgba(23, 25, 24, 0.05);
+	transform: translateX(-50%) rotate(45deg);
+	border-radius: 0 0 4rpx 0;
+}
+.bubble-emerge {
+	animation: bubble-sprout-pop 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
 .bubble-pop {
-	transform: scale(1.03);
+	transform: scale(1.04) translateY(-4rpx);
+}
+@keyframes bubble-sprout-pop {
+	0% {
+		opacity: 0;
+		transform: translateY(16rpx) scale(0.82);
+	}
+	68% {
+		opacity: 1;
+		transform: translateY(-2rpx) scale(1.03);
+	}
+	100% {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+.pet-wrap.no-motion .bubble,
+.pet-wrap.no-motion .bubble-emerge {
+	animation: none !important;
+	transition: none !important;
 }
 .bubble-text {
 	font-size: 25rpx;

@@ -309,6 +309,9 @@
 				<view class="sheet-title">{{ editingSpec.label }}</view>
 				<view class="sheet-desc">{{ editingSpec.safetyNote }}</view>
 
+				<water-duration v-if="editingSpec.key === 'waterDurationSec'" :initial="draftRuleVal"
+					confirm-label="保存更改" @cancel="closeRuleEditor" @confirm="applyWaterDuration" />
+				<block v-else>
 				<view class="stepper-box">
 					<view
 						class="step-btn"
@@ -344,6 +347,7 @@
 					<view class="btn btn--ghost" hover-class="btn-press" @click="closeRuleEditor">取消</view>
 					<view class="btn btn--primary" hover-class="btn-press" @click="applyRuleDraft">保存更改</view>
 				</view>
+				</block>
 			</view>
 		</view>
 
@@ -448,6 +452,7 @@ import {
 	CARE_RULE_SPECS,
 	formatRuleValue,
 	isDefaultCareRules,
+	stepCareRuleValue,
 	getCachedUser,
 	getCachedChamber,
 	getResolvedAvatarUrl,
@@ -470,10 +475,12 @@ import {
 
 // #ifdef H5
 import { getAuthToken } from '@/api/account.js'
+import { configSyncFeedback } from '@/utils/hardware.js'
 import { navigateWeb } from '@/utils/web-routes.js'
 // #endif
 import TopBar from '@/components/top-bar/top-bar.vue'
 import FloatingDock from '@/components/floating-dock/floating-dock.vue'
+import WaterDuration from '@/components/water-duration/water-duration.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 import UndoBanner from '@/components/undo-banner/undo-banner.vue'
 import HelpTip from '@/components/help-tip/help-tip.vue'
@@ -481,6 +488,7 @@ import HelpTip from '@/components/help-tip/help-tip.vue'
 export default {
 	name: 'settings-page',
 	components: {
+		WaterDuration,
 		TopBar,
 		FloatingDock,
 		UiIcon,
@@ -963,10 +971,14 @@ export default {
 		},
 		stepRule(dir) {
 			if (!this.editingSpec) return
-			const next = this.draftRuleVal + dir * this.editingSpec.step
-			if (next < this.editingSpec.min || next > this.editingSpec.max) return
+			const next = stepCareRuleValue(this.editingSpec, this.draftRuleVal, dir)
+			if (next == null) return
 			haptics.tapLight()
 			this.draftRuleVal = next
+		},
+		applyWaterDuration(seconds) {
+			this.draftRuleVal = seconds
+			this.applyRuleDraft()
 		},
 		applyRuleDraft() {
 			if (!this.editingSpec) return
@@ -1037,6 +1049,8 @@ export default {
 					this.careRules = Object.assign({}, res.values)
 					this.careRevision = Number(res.revision || this.careRevision)
 				}
+				const feedback = await configSyncFeedback(res)
+				if (feedback) uni.showToast({ title: feedback, icon: 'none' })
 			} catch (e) {
 				// 409 版本冲突时已由 account.js 同步最新服务端值，重新拉平显示
 				if (e && e.statusCode === 409) {
@@ -1047,6 +1061,7 @@ export default {
 				} else if (prevRules) {
 					// 本地先保存生效，离线不丢用户的调整
 					saveLocalCareRules(targetRules, this.careRevision)
+					uni.showToast({ title: '仅保存在本机，尚未同步 B 板', icon: 'none' })
 				}
 			}
 		},

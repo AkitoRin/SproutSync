@@ -19,15 +19,8 @@ static uint64_t ElapsedMs(const SproutSyncControl *control, uint64_t ticks)
 
 static uint64_t WaterTicks(const SproutSyncControl *control, uint32_t ms)
 {
-    uint64_t limit = (uint64_t)control->water_max_ms * control->frequency / 1000ULL;
-    uint64_t ticks = TicksForMs(control, ms);
-    if (limit == 0U) limit = 1U;
-    return ticks < limit ? ticks : limit;
-}
-
-static uint32_t LimitWater(const SproutSyncControl *control, uint64_t requested)
-{
-    return requested > control->water_max_ms ? control->water_max_ms : (uint32_t)requested;
+    /* Final local limit applies to both manual and automatic runs. */
+    return TicksForMs(control, ms < SPROUTSYNC_HARD_WATER_MAX_MS ? ms : SPROUTSYNC_HARD_WATER_MAX_MS);
 }
 
 static int CoolingDown(const SproutSyncControl *control)
@@ -56,7 +49,7 @@ void SproutSyncControlInit(SproutSyncControl *control, uint32_t tick, uint32_t f
     control->state.fault = control->hardware_fault == NULL ? "NONE" : control->hardware_fault;
     control->lux_low_threshold = SPROUTSYNC_DEFAULT_LUX_LOW_THRESHOLD;
     control->soil_dry_pct = SPROUTSYNC_DEFAULT_SOIL_DRY_PCT;
-    control->water_max_ms = SPROUTSYNC_HARD_WATER_MAX_MS;
+    control->auto_water_ms = SPROUTSYNC_DEFAULT_WATER_PULSE_MS;
     control->water_cooldown_ms = SPROUTSYNC_HARD_WATER_COOLDOWN_MS;
 }
 
@@ -183,7 +176,11 @@ static void FinishLight(SproutSyncControl *control, const char *failure)
 
 static void EnforceSafety(SproutSyncControl *control, const SproutSyncControlInputs *inputs)
 {
-    if (WaterInterlock(control, inputs) != NULL) FinishWater(control, "ABORTED_SAFETY");
+    if (WaterInterlock(control, inputs) != NULL ||
+        (control->pump_on && control->water_command.request_id[0] == '\0' && !inputs->soil_valid)) {
+        FinishWater(control, control->state.safety == SPROUTSYNC_SAFETY_INIT ?
+            "ABORTED_POT_UNCONFIRMED" : "ABORTED_SAFETY");
+    }
     if (RelayInterlock(control, inputs) != NULL) {
         (void)Drive(control, SPROUTSYNC_RELAY_LIGHT, 0);
         FinishLight(control, "ABORTED_SAFETY");
@@ -220,12 +217,15 @@ static void UpdateConfig(SproutSyncControl *control, const SproutSyncConfigUpdat
         control->soil_dry_pct = update->soil_dry_pct;
         control->dry.active = 0;
     }
-    if (update->water_max_ms != 0U) {
-        uint64_t deadline;
-        control->water_max_ms = update->water_max_ms > SPROUTSYNC_HARD_WATER_MAX_MS ?
-            SPROUTSYNC_HARD_WATER_MAX_MS : update->water_max_ms;
-        deadline = control->pump_started + WaterTicks(control, control->water_max_ms);
-        if (control->pump_on && deadline < control->pump_deadline) control->pump_deadline = deadline;
+    if (update->auto_water_ms != 0U) {
+        control->auto_water_ms = update->auto_water_ms;
+        /* A shorter target can shorten this automatic run. Never extend a run in progress. */
+        if (control->water_command.request_id[0] == '\0' && control->auto_water_ms < control->water_duration_ms) {
+            control->water_duration_ms = control->auto_water_ms;
+            if (control->pump_on) {
+                control->pump_deadline = control->pump_started + WaterTicks(control, control->water_duration_ms);
+            }
+        }
     }
     if (update->water_cooldown_ms != 0U) {
         uint64_t deadline;
@@ -261,7 +261,7 @@ static int HandleCommand(SproutSyncControl *control, const SproutSyncControlInpu
         if (reason == NULL && CoolingDown(control)) reason = "REJECTED_COOLDOWN";
         if (reason == NULL) {
             control->water_command = *command;
-            control->water_duration_ms = LimitWater(control, command->duration_ms);
+            control->water_duration_ms = (uint32_t)command->duration_ms;
             control->pump_pending = 1;
             AddAck(control, command->request_id, command->action, "accepted", "OK", 0U);
             return 0;
@@ -334,7 +334,7 @@ static void MaybeQueueAutoWater(SproutSyncControl *control, const SproutSyncCont
     control->consumed_soil_seq = inputs->soil_seq;
     control->consumed_soil_tick = inputs->soil_tick;
     control->pump_pending = 1;
-    control->water_duration_ms = LimitWater(control, SPROUTSYNC_DEFAULT_WATER_PULSE_MS);
+    control->water_duration_ms = control->auto_water_ms;
     control->dry.active = 0;
 }
 
@@ -359,7 +359,7 @@ static void MaybeStartWater(SproutSyncControl *control, const SproutSyncControlI
         TicksForMs(control, SPROUTSYNC_RELAY_SWITCH_DEADTIME_MS)) return;
     control->pump_pending = 0;
     control->pump_started = control->ticks;
-    control->pump_deadline = control->ticks + WaterTicks(control, LimitWater(control, control->water_duration_ms));
+    control->pump_deadline = control->ticks + WaterTicks(control, control->water_duration_ms);
     (void)Drive(control, SPROUTSYNC_RELAY_PUMP, 1);
 }
 

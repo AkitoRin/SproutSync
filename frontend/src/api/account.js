@@ -13,84 +13,29 @@
  *   PUT  /api/v1/care-profile
  *   POST /api/v1/care-profile/reset
  */
-import { getConnectionPrefs, saveConnectionPrefs, saveProfile } from '@/utils/profile.js'
+import { parseWaterSeconds } from '@/utils/water.js'
+import {
+	DEFAULT_CARE_RULES,
+	CARE_RULE_SPECS,
+	formatRuleValue,
+	isDefaultCareRules,
+	normalizeCareRules,
+	stepCareRuleValue
+} from '@/utils/care-rules.js'
+import { getConnectionPrefs, resolveBackendUrl, saveConnectionPrefs, saveProfile } from '@/utils/profile.js'
+
+export {
+	DEFAULT_CARE_RULES,
+	CARE_RULE_SPECS,
+	formatRuleValue,
+	isDefaultCareRules,
+	stepCareRuleValue
+}
 
 const TOKEN_KEY = 'sproutsync_auth_token'
 const USER_KEY = 'sproutsync_auth_user'
 const CHAMBER_KEY = 'sproutsync_bound_chamber'
 const CARE_RULES_KEY = 'sproutsync_care_rules_v1'
-
-export const DEFAULT_CARE_RULES = {
-	luxLowThreshold: 2000,
-	soilDryThresholdPct: 30,
-	waterMaxSec: 3,
-	waterCooldownSec: 60
-}
-
-export const CARE_RULE_SPECS = [
-	{
-		key: 'luxLowThreshold',
-		label: '柔和补光参考线',
-		hint: '低于此光照时提示补光',
-		unit: 'lx',
-		min: 500,
-		max: 5000,
-		step: 250,
-		defaultVal: 2000,
-		presets: [1000, 2000, 3000, 4000],
-		safetyNote: '室内耐阴观叶植物推荐 1500–2500 lx，喜阳多肉可调至 3500 lx 以上。'
-	},
-	{
-		key: 'soilDryThresholdPct',
-		label: '土壤偏干提醒线',
-		hint: '低于此湿度提示补水',
-		unit: '%',
-		min: 15,
-		max: 60,
-		step: 5,
-		defaultVal: 30,
-		presets: [20, 30, 40, 50],
-		safetyNote: '绿萝/常春藤推荐 30%；多肉可调低至 20%，蕨类/喜湿盆栽可调至 45%。'
-	},
-	{
-		key: 'waterMaxSec',
-		label: '单次浇水安全上限',
-		hint: '硬件本地强制限时停泵（只允许调低更保守）',
-		unit: '秒',
-		min: 1,
-		max: 3,
-		step: 1,
-		defaultVal: 3,
-		presets: [1, 2, 3],
-		safetyNote: '受节点 B 固件本地 3 秒硬保护限制，云端只允许设为 1–3 秒，绝不突破硬件安全上限。'
-	},
-	{
-		key: 'waterCooldownSec',
-		label: '浇水保护间隔',
-		hint: '防止短时间重复浇水（不可低于 1 分钟）',
-		unit: '分钟',
-		displayScale: 60,
-		min: 60,
-		max: 600,
-		step: 60,
-		defaultVal: 60,
-		presets: [60, 120, 300, 600],
-		safetyNote: '受节点 B 固件 1 分钟最小冷却保护限制，可设为 1–10 分钟防止短时间重复浇水。'
-	}
-]
-
-export function formatRuleValue(spec, rawVal) {
-	const v = Number(rawVal != null ? rawVal : spec.defaultVal)
-	if (spec.displayScale) {
-		return `${Math.round(v / spec.displayScale)} ${spec.unit}`
-	}
-	return `${v} ${spec.unit}`
-}
-
-export function isDefaultCareRules(values) {
-	if (!values) return true
-	return CARE_RULE_SPECS.every((s) => Number(values[s.key]) === s.defaultVal)
-}
 
 export function getAuthToken() {
 	return String(uni.getStorageSync(TOKEN_KEY) || '')
@@ -110,7 +55,7 @@ export function getLocalCareRules() {
 	const saved = uni.getStorageSync(CARE_RULES_KEY)
 	if (saved && saved.values) {
 		return {
-			values: Object.assign({}, DEFAULT_CARE_RULES, saved.values),
+			values: normalizeCareRules(saved.values),
 			revision: Number(saved.revision || 1)
 		}
 	}
@@ -122,7 +67,7 @@ export function getLocalCareRules() {
 
 export function saveLocalCareRules(values, revision) {
 	const next = {
-		values: Object.assign({}, DEFAULT_CARE_RULES, values || {}),
+		values: normalizeCareRules(values),
 		revision: Number(revision || 1)
 	}
 	uni.setStorageSync(CARE_RULES_KEY, next)
@@ -168,6 +113,7 @@ export function clearAuthSession() {
 	uni.removeStorageSync(TOKEN_KEY)
 	uni.removeStorageSync(USER_KEY)
 	uni.removeStorageSync(CHAMBER_KEY)
+	uni.removeStorageSync('sproutsync_active_snapshot')
 }
 
 function saveBoundChamber(chamber) {
@@ -179,18 +125,7 @@ function saveBoundChamber(chamber) {
 }
 
 function resolveApiUrl(path) {
-	const prefs = getConnectionPrefs()
-	const base = (prefs.baseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '')
-
-	// #ifdef H5
-	const isLocalDefault = base === 'http://127.0.0.1:3000' || base === 'http://localhost:3000'
-	const isSameOrigin = typeof window !== 'undefined' && window.location && base === window.location.origin
-	if (isLocalDefault || isSameOrigin) {
-		return path
-	}
-	// #endif
-
-	return base + path
+	return resolveBackendUrl(path)
 }
 
 function apiRequest(path, { method = 'GET', data, auth = false, timeoutMs = 8000 } = {}) {
@@ -402,10 +337,12 @@ export async function savePlantProfileRemote({ plantName, species }) {
 }
 
 export async function saveCareProfileRemote(values, expectedRevision) {
+	const waterDurationSec = parseWaterSeconds(values.waterDurationSec)
+	if (waterDurationSec === null) throw new Error('浇水时长须为 5～60 秒的整数')
 	const cleanValues = {
 		luxLowThreshold: Math.round(Number(values.luxLowThreshold)),
 		soilDryThresholdPct: Math.round(Number(values.soilDryThresholdPct)),
-		waterMaxSec: Math.round(Number(values.waterMaxSec)),
+		waterDurationSec,
 		waterCooldownSec: Math.round(Number(values.waterCooldownSec))
 	}
 	saveLocalCareRules(cleanValues, expectedRevision)
@@ -780,6 +717,7 @@ const COMMAND_REASONS = {
 	REJECTED_MAINT_OPEN: '舱盖打开维护中，水泵和补光已锁定',
 	REJECTED_STOP_LATCHED: '当前处于紧急停机锁定，请先解除急停',
 	ABORTED_SAFETY: '触发保护，已中止本次操作',
+	ABORTED_POT_UNCONFIRMED: '未能持续确认花盆直立，已提前停泵',
 	REJECTED_REQUIRE_COVER: '守护规则要求确认舱盖已闭合',
 	REJECTED_FAULT: '控制板 B 处于故障保护中',
 	REJECTED_EXPIRED: '指令已过期，请重新发起',

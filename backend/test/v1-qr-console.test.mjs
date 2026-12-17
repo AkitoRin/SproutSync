@@ -78,7 +78,7 @@ test('005 to 006 migrates a disk database, retains the existing account and bind
 
   storage = new SqliteStorage(databasePath);
   assert.deepEqual(storage.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-    .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    .map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(storage.database.prepare('SELECT auth_method FROM user_sessions').get().auth_method, 'LEGACY');
   assert.equal(storage.database.prepare("SELECT type FROM sqlite_master WHERE name = 'idx_qr_web_logins_expires_at'").get().type, 'index');
   storage.close();

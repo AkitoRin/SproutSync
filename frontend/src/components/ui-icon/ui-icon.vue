@@ -1,10 +1,11 @@
 <template>
-	<image
-		class="ui-icon"
-		:src="dataUri"
-		mode="aspectFit"
-		:style="{ width: size + unit, height: size + unit }"
-	/>
+	<view class="ui-icon-wrap" :class="{ 'is-spinning': spin }" :style="wrapStyle">
+		<image
+			class="ui-icon"
+			:src="dataUri"
+			mode="aspectFit"
+		/>
+	</view>
 </template>
 
 <script>
@@ -42,7 +43,7 @@ const STROKE_PATHS = {
 	chevron:
 		'<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
 	refresh:
-		'<path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/>',
+		'<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M18.2 3.1v3.8h-3.8"/>',
 	sliders:
 		'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="#ffffff"/><circle cx="15" cy="17" r="2.2" fill="#ffffff"/>',
 	cpu:
@@ -84,7 +85,15 @@ const STROKE_PATHS = {
 	monitor:
 		'<rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M8.5 20h7M12 16.5V20"/>',
 	layers:
-		'<path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5Z"/><path d="M3.5 12.2 12 16.7l8.5-4.5"/><path d="M3.5 16.4 12 20.9l8.5-4.5"/>'
+		'<path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5Z"/><path d="M3.5 12.2 12 16.7l8.5-4.5"/><path d="M3.5 16.4 12 20.9l8.5-4.5"/>',
+	plus:
+		'<path d="M12 5v14M5 12h14"/>',
+	trash:
+		'<path d="M4.5 7h15"/><path d="M9.5 7V4.8h5V7"/><path d="M7.2 7l.8 11.8A1.8 1.8 0 0 0 9.8 20.5h4.4a1.8 1.8 0 0 0 1.8-1.7L16.8 7"/>',
+	stop:
+		'<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',
+	menu:
+		'<circle cx="6.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>'
 }
 
 function buildCustomSvg(name, color) {
@@ -138,15 +147,22 @@ export default {
 		size: { type: [Number, String], default: 36 },
 		unit: { type: String, default: 'rpx' },
 		color: { type: String, default: '#1f9d62' },
-		strokeWidth: { type: [Number, String], default: 1.9 }
+		strokeWidth: { type: [Number, String], default: 1.9 },
+		spin: { type: Boolean, default: false }
 	},
 	computed: {
+		wrapStyle() {
+			return {
+				width: this.size + this.unit,
+				height: this.size + this.unit
+			}
+		},
 		dataUri() {
 			const custom = buildCustomSvg(this.name, this.color)
 			if (custom) {
 				return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(custom)
 			}
-			const inner = STROKE_PATHS[this.name] || STROKE_PATHS.sprout
+			const inner = (STROKE_PATHS[this.name] || STROKE_PATHS.sprout).replace(/currentColor/g, this.color)
 			const svg =
 				`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${this.color}" stroke-width="${this.strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`
 			return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
@@ -156,9 +172,24 @@ export default {
 </script>
 
 <style scoped>
-.ui-icon {
-	display: inline-block;
+.ui-icon-wrap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 0;
 	vertical-align: middle;
 	flex-shrink: 0;
+}
+.ui-icon-wrap.is-spinning {
+	animation: ui-icon-rotate 850ms linear infinite;
+}
+.ui-icon {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+@keyframes ui-icon-rotate {
+	0% { transform: rotate(0deg); }
+	100% { transform: rotate(360deg); }
 }
 </style>

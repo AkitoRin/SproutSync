@@ -28,7 +28,7 @@ typedef struct {
     /* Zero means absent for numeric fields. The three flags act only when true. */
     double lux_low_threshold;
     double soil_dry_pct;
-    uint32_t water_max_ms;
+    uint32_t auto_water_ms;
     uint32_t water_cooldown_ms;
     int clear_stop;
     int auto_light;

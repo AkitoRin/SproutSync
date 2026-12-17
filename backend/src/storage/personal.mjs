@@ -191,18 +191,18 @@ export class PersonalStorage {
   getCareProfile(userId) {
     return this.database.prepare(`
       SELECT lux_low_threshold AS luxLowThreshold, soil_dry_threshold_pct AS soilDryThresholdPct,
-        water_max_sec AS waterMaxSec, water_cooldown_sec AS waterCooldownSec, revision, updated_at AS updatedAt
+        water_duration_sec AS waterDurationSec, water_cooldown_sec AS waterCooldownSec, revision, updated_at AS updatedAt
       FROM care_profiles WHERE user_id = ?
     `).get(userId);
   }
 
   saveCareProfile(userId, values, revision, at) {
     this.database.prepare(`
-      INSERT INTO care_profiles (user_id, lux_low_threshold, soil_dry_threshold_pct, water_max_sec, water_cooldown_sec, revision, updated_at)
+      INSERT INTO care_profiles (user_id, lux_low_threshold, soil_dry_threshold_pct, water_duration_sec, water_cooldown_sec, revision, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (user_id) DO UPDATE SET lux_low_threshold = excluded.lux_low_threshold,
-        soil_dry_threshold_pct = excluded.soil_dry_threshold_pct, water_max_sec = excluded.water_max_sec,
+        soil_dry_threshold_pct = excluded.soil_dry_threshold_pct, water_duration_sec = excluded.water_duration_sec,
         water_cooldown_sec = excluded.water_cooldown_sec, revision = excluded.revision, updated_at = excluded.updated_at
-    `).run(userId, values.luxLowThreshold, values.soilDryThresholdPct, values.waterMaxSec, values.waterCooldownSec, revision, at);
+    `).run(userId, values.luxLowThreshold, values.soilDryThresholdPct, values.waterDurationSec, values.waterCooldownSec, revision, at);
   }
 }

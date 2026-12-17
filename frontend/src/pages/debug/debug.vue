@@ -116,6 +116,8 @@
 							@click="onHardwareAction(action)"
 						>{{ action.labLabel || action.label }}</button>
 					</view>
+					<water-duration v-if="showWaterEditor && hardwareAllowed" :initial="trialSeconds"
+						confirm-label="确认试水" @cancel="showWaterEditor = false" @confirm="confirmTrialWater" />
 					<text v-if="!hardwareAllowed" class="lab-hardware-feedback">请登录并绑定实机控制板 B</text>
 					<text v-else-if="hardwareFeedback" class="lab-hardware-feedback">{{ hardwareFeedback }}</text>
 				</view>
@@ -189,10 +191,11 @@ import * as weather from '@/utils/weather.js'
 import * as profile from '@/utils/profile.js'
 import * as haptics from '@/utils/haptics.js'
 import { expireLiveOverview, fetchLiveOverview } from '@/api/live.js'
-import { confirmOnlineDeviceSessions, getAuthToken, getCachedChamber, getCachedUser } from '@/api/account.js'
+import { confirmOnlineDeviceSessions, getAuthToken, getCachedChamber, getCachedUser, getLocalCareRules } from '@/api/account.js'
 import {
 	HARDWARE_ACTIONS,
 	canOperateBoardB,
+	configSyncFeedback,
 	formatSessionConfirmation,
 	formatCommandReceipt,
 	formatHardwareError,
@@ -200,6 +203,7 @@ import {
 	waitForCommandReceipt
 } from '@/utils/hardware.js'
 
+import WaterDuration from '@/components/water-duration/water-duration.vue'
 import UiIcon from '@/components/ui-icon/ui-icon.vue'
 import HelpTip from '@/components/help-tip/help-tip.vue'
 
@@ -239,7 +243,7 @@ const STATE_LIST = [
 
 export default {
 	name: 'debug-page',
-	components: { UiIcon, HelpTip },
+	components: { WaterDuration, UiIcon, HelpTip },
 	data() {
 		return {
 			backendPresets: profile.BACKEND_PRESETS,
@@ -252,6 +256,8 @@ export default {
 			realError: '',
 			hardwareAllowed: false,
 			hardwareActions: HARDWARE_ACTIONS,
+			showWaterEditor: false,
+			trialSeconds: getLocalCareRules().values.waterDurationSec,
 			confirmingSessions: false,
 			busyActions: {},
 			hardwareFeedback: '',
@@ -428,9 +434,10 @@ export default {
 			this.confirmingSessions = true
 			try {
 				const res = await confirmOnlineDeviceSessions()
+				const feedback = res.results.some(r => r.confirmed && r.nodeId === 'B') ? await configSyncFeedback(res) : ''
 				if (baseUrl !== profile.getConnectionPrefs().baseUrl) return
 				if (this._pageVisible) {
-					uni.showToast({ title: formatSessionConfirmation(res.results), icon: 'none', duration: 2400 })
+					uni.showToast({ title: [formatSessionConfirmation(res.results), feedback].filter(Boolean).join(' · '), icon: 'none', duration: 2400 })
 				}
 				this.refreshLive(false, true)
 			} catch (error) {
@@ -442,9 +449,18 @@ export default {
 				this.syncHardwareAccess()
 			}
 		},
-		async onHardwareAction(action) {
+		confirmTrialWater(seconds) {
+			this.onHardwareAction(HARDWARE_ACTIONS.find(item => item.key === 'water'), seconds)
+		},
+		async onHardwareAction(action, seconds) {
 			this.syncHardwareAccess()
 			if (!this.hardwareAllowed || this.busyActions.stop || this.busyActions[action.key]) return
+			if (action.key === 'water' && seconds === undefined) {
+				this.trialSeconds = getLocalCareRules().values.waterDurationSec
+				this.showWaterEditor = true
+				return
+			}
+			this.showWaterEditor = false
 			const operation = {}
 			const isLatest = () => this._lastBoardAction === operation
 			const label = action.labLabel || action.label
@@ -452,10 +468,12 @@ export default {
 			this.busyActions[action.key] = true
 			this.hardwareFeedback = `${label} · 正在下发…`
 			try {
-				const first = await sendHardwareAction(action.key, { origin: 'MP', durationMs: 2000 })
+				const first = await sendHardwareAction(action.key, { origin: 'MP', durationMs: action.key === 'water' ? seconds * 1000 : undefined })
 				if (!isLatest()) return
 				this.hardwareFeedback = `${label} · ${formatCommandReceipt(first)}`
-				const receipt = await waitForCommandReceipt(first, isLatest)
+				const receipt = await waitForCommandReceipt(first, isLatest, progress => {
+					this.hardwareFeedback = label + ' · ' + progress
+				})
 				if (isLatest()) this.hardwareFeedback = `${label} · ${formatCommandReceipt(receipt)}`
 			} catch (error) {
 				if (isLatest()) this.hardwareFeedback = `${label} · ${formatHardwareError(error, '指令未确认')}`

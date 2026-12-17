@@ -12,26 +12,16 @@
  *   2. 后端接口尚未上线或外部 API 超时时，自动无感降级到本地规则并诚实标记 source/degraded；
  *   3. 微信小程序定位优先使用 uni.getFuzzyLocation（更易过审、查天气精度足够）。
  */
-import { getConnectionPrefs } from '@/utils/profile.js'
+import { resolveBackendUrl } from '@/utils/profile.js'
 import { getAuthToken } from '@/api/account.js'
 import * as advisor from '@/utils/advisor.js'
+import { createSseParser } from '@/utils/sse.js'
 
 const LOCATION_KEY = 'sproutsync_weather_location'
 const LAST_LIVE_WEATHER_KEY = 'sproutsync_last_live_weather'
 
 function resolveV1Url(path, overrideBaseUrl) {
-	const prefs = getConnectionPrefs()
-	const base = (overrideBaseUrl || prefs.baseUrl || 'http://127.0.0.1:3000').replace(/\/+$/, '')
-
-	// #ifdef H5
-	const isLocalDefault = base === 'http://127.0.0.1:3000' || base === 'http://localhost:3000'
-	const isSameOrigin = typeof window !== 'undefined' && window.location && base === window.location.origin
-	if (isLocalDefault || isSameOrigin) {
-		return path
-	}
-	// #endif
-
-	return base + path
+	return resolveBackendUrl(path, { overrideBaseUrl })
 }
 
 function v1Request(path, { method = 'GET', data, timeoutMs = 8000, baseUrl } = {}) {
@@ -253,12 +243,13 @@ export async function fetchWeatherService(locOverride) {
 	return getWeatherFallback(loc)
 }
 
-/** 拉取个性化 AI 建议（优先后端真大模型，未上线或超时降级本地规则引擎） */
+/** 拉取个性化 AI 建议（优先后端真大模型 + 历史依据，未上线或超时降级本地规则引擎） */
 export async function fetchAiAdviceService({ sensor, plant, weather, isReal }) {
 	const name = (plant && plant.name) || '沐芽'
 	const species = (plant && plant.species) || '桌面绿萝'
 	const loc = getSavedLocation()
 	const params = [
+		'view=enhanced',
 		`source=${isReal ? 'REAL' : 'SIM'}`,
 		`plantName=${encodeURIComponent(name)}`,
 		`species=${encodeURIComponent(species)}`,
@@ -270,16 +261,19 @@ export async function fetchAiAdviceService({ sensor, plant, weather, isReal }) {
 	const qs = '?' + params.join('&')
 
 	try {
-		const res = await v1Request('/api/v1/ai/advice' + qs, { timeoutMs: 12000 })
+		const res = await v1Request('/api/v1/ai/advice' + qs, { timeoutMs: 14000 })
 		if (res && res.whisper && Array.isArray(res.cards) && res.cards.length && (isReal || !res.degraded)) {
 			return {
 				whisper: res.whisper,
 				cards: res.cards,
 				model: res.model || 'LLM',
 				degraded: !!res.degraded,
+				evidence: Array.isArray(res.evidence) ? res.evidence : [],
+				actions: Array.isArray(res.actions) ? res.actions : [],
+				asOf: res.asOf || null,
 				sourceNote: res.degraded
-					? '后端大模型暂不可用 · 已自动降级为规则分析'
-					: `由 ${res.model || 'AI 大模型'} 结合实机与天气实时生成`
+					? '当前传感器或模型服务受限 · 已切为本地规则建议'
+					: '已结合实机状态、近期记录与位置天气实时评估'
 			}
 		}
 	} catch (e) {
@@ -290,16 +284,17 @@ export async function fetchAiAdviceService({ sensor, plant, weather, isReal }) {
 	return Object.assign({}, local, {
 		model: 'local-rules',
 		degraded: true,
+		evidence: [],
+		actions: [{ type: 'VIEW_ANALYTICS', label: '查看养护记录', target: 'analytics' }],
+		asOf: null,
 		sourceNote: isReal
-			? '本地规则分析（基于实时读数 · 填入后端大模型 Key 后切换真 AI）'
-			: '本地规则顾问（演示快照 · 填入后端大模型 Key 后切换真 AI）'
+			? '基于当前设备实时读数的本地规则建议'
+			: '基于当前演示状态的本地规则建议'
 	})
 }
 
-/** AI 自由多轮对话（优先后端大模型，降级本地规则问答） */
-export async function sendAiChatService({ question, history = [], sensor, plant, weather, isReal }) {
+function buildChatPayload({ question, conversationId, clientTurnId, history = [], plant, weather, isReal }) {
 	const name = (plant && plant.name) || '沐芽'
-	// 严格对齐后端 routes.mjs 的 additionalProperties: false 天气字段白名单
 	const cleanWeather = weather && typeof weather === 'object'
 		? {
 			city: String(weather.city || ''),
@@ -313,26 +308,45 @@ export async function sendAiChatService({ question, history = [], sensor, plant,
 		: null
 	const cleanHistory = (history || [])
 		.filter((m) => m && (m.role === 'user' || m.role === 'assistant') && String(m.content || '').trim())
-		.slice(-6)
+		.slice(-8)
 		.map((m) => ({ role: m.role, content: String(m.content).trim() }))
+
+	const payload = {
+		question: String(question || '').trim(),
+		source: isReal ? 'REAL' : 'SIM',
+		plantName: name,
+		species: (plant && plant.species) || '桌面绿萝',
+		weather: cleanWeather
+	}
+	if (conversationId) payload.conversationId = conversationId
+	if (clientTurnId) payload.clientTurnId = clientTurnId
+	if (!conversationId || !getAuthToken()) {
+		payload.history = cleanHistory
+	}
+	return payload
+}
+
+/** AI 自由多轮对话（增强 JSON 接口，用于流式不可用或降级兜底） */
+export async function sendAiChatService({ question, conversationId, clientTurnId, history = [], sensor, plant, weather, isReal }) {
+	const name = (plant && plant.name) || '沐芽'
+	const payload = buildChatPayload({ question, conversationId, clientTurnId, history, plant, weather, isReal })
 	try {
-		const res = await v1Request('/api/v1/ai/chat', {
+		const res = await v1Request('/api/v1/ai/chat?view=enhanced', {
 			method: 'POST',
-			timeoutMs: 15000,
-			data: {
-				question,
-				history: cleanHistory,
-				source: isReal ? 'REAL' : 'SIM',
-				plantName: name,
-				species: (plant && plant.species) || '桌面绿萝',
-				weather: cleanWeather
-			}
+			timeoutMs: 25000,
+			data: payload
 		})
 		if (res && res.reply && (isReal || !res.degraded)) {
 			return {
+				conversationId: res.conversationId || conversationId || null,
+				messageId: res.messageId || 'msg-' + Date.now(),
 				reply: res.reply,
 				model: res.model || 'LLM',
-				degraded: !!res.degraded
+				degraded: !!res.degraded,
+				evidence: Array.isArray(res.evidence) ? res.evidence : [],
+				actions: Array.isArray(res.actions) ? res.actions : [],
+				memoryCandidates: Array.isArray(res.memoryCandidates) ? res.memoryCandidates : [],
+				finishReason: res.finishReason || 'stop'
 			}
 		}
 	} catch (e) {
@@ -340,10 +354,340 @@ export async function sendAiChatService({ question, history = [], sensor, plant,
 	}
 
 	return {
+		conversationId: conversationId || null,
+		messageId: 'local-' + Date.now(),
 		reply: advisor.answerQuestion(question, sensor, name, isReal),
 		model: 'local-rules',
-		degraded: true
+		degraded: true,
+		evidence: [],
+		actions: [{ type: 'VIEW_HISTORY', label: '查看近期记录', target: 'history' }],
+		memoryCandidates: [],
+		finishReason: 'stop'
 	}
+}
+
+function splitLocalTextChunks(text) {
+	const raw = String(text || '')
+	if (!raw) return []
+	const parts = raw.match(/.{1,12}/gs) || [raw]
+	return parts
+}
+
+function emitFallbackStream({ res, onEvent, startSeq = 1 }) {
+	let seq = startSeq
+	const emit = (obj) => {
+		if (typeof onEvent === 'function') onEvent(obj)
+	}
+	if (seq === 1) {
+		emit({
+			seq: seq++,
+			phase: 'context',
+			conversationId: res.conversationId || null,
+			messageId: res.messageId || ('msg-' + Date.now()),
+			label: res.degraded ? '正在结合当前状态整理本地建议…' : '已读取植物档案与近期记录'
+		})
+		emit({
+			seq: seq++,
+			phase: 'thinking',
+			label: res.degraded ? '本地规则分析中…' : '园艺顾问正在梳理建议…',
+			evidenceCount: (res.evidence || []).length
+		})
+	}
+	for (const chunk of splitLocalTextChunks(res.reply)) {
+		emit({ seq: seq++, phase: 'delta', text: chunk })
+	}
+	for (const cand of res.memoryCandidates || []) {
+		emit({ seq: seq++, phase: 'memory', status: 'pending', candidate: cand })
+	}
+	emit({
+		seq: seq++,
+		phase: 'done',
+		conversationId: res.conversationId || null,
+		messageId: res.messageId || ('msg-' + Date.now()),
+		degraded: !!res.degraded,
+		model: res.model || 'local-rules',
+		finishReason: res.finishReason || 'stop',
+		evidence: res.evidence || [],
+		actions: res.actions || [],
+		memoryCandidates: res.memoryCandidates || []
+	})
+}
+
+/**
+ * 流式 AI 多轮对话（优先 POST /api/v1/ai/chat/stream SSE；小程序走 enableChunked + ASCII-safe JSON）
+ * 返回 { abort, promise }
+ */
+export function streamAiChatService({ question, conversationId, clientTurnId, history = [], sensor, plant, weather, isReal, onEvent }) {
+	const payload = buildChatPayload({ question, conversationId, clientTurnId, history, plant, weather, isReal })
+	const url = resolveV1Url('/api/v1/ai/chat/stream')
+	const header = {
+		'content-type': 'application/json',
+		accept: 'text/event-stream',
+		'cache-control': 'no-cache'
+	}
+	const token = getAuthToken()
+	if (token) header.authorization = 'Bearer ' + token
+
+	let aborted = false
+	let mpTask = null
+	let h5Controller = null
+
+	const abort = () => {
+		if (aborted) return
+		aborted = true
+		if (mpTask && typeof mpTask.abort === 'function') {
+			try { mpTask.abort() } catch (e) {}
+		}
+		if (h5Controller && typeof h5Controller.abort === 'function') {
+			try { h5Controller.abort() } catch (e) {}
+		}
+	}
+
+	const runFallback = async () => {
+		if (aborted) return
+		// 若 /stream 阶段已写入 interrupted 占坑，回退普通接口时切换降级 turnId 避免 409 TURN_INTERRUPTED
+		const fbTurnId = clientTurnId ? `${clientTurnId}-fb` : undefined
+		const res = await sendAiChatService({ question, conversationId, clientTurnId: fbTurnId, history, sensor, plant, weather, isReal })
+		if (aborted) return
+		emitFallbackStream({ res, onEvent })
+	}
+
+	const promise = (async () => {
+		// #ifdef MP-WEIXIN
+		const requestApi = (typeof wx !== 'undefined' && typeof wx.request === 'function')
+			? wx.request.bind(wx)
+			: (typeof uni !== 'undefined' && typeof uni.request === 'function' ? uni.request.bind(uni) : null)
+
+		if (requestApi) {
+			const ok = await new Promise((resolve) => {
+				let receivedChunk = false
+				let sawTerminal = false
+				let deltaBuffer = ''
+				let maxSeq = 0
+				const parser = createSseParser({
+					onEvent: (evt) => {
+						if (aborted) return
+						if (typeof evt.seq === 'number' && evt.seq > maxSeq) maxSeq = evt.seq
+						if (evt.phase === 'delta' && evt.text) deltaBuffer += evt.text
+						if (evt.phase === 'done' || evt.phase === 'error') sawTerminal = true
+						if (typeof onEvent === 'function') onEvent(evt)
+					}
+				})
+
+				const finishSuccess = async (res) => {
+					if (aborted) {
+						resolve(true)
+						return
+					}
+					if (!receivedChunk && res && res.data) {
+						try { parser.feed(res.data) } catch (e) {}
+					}
+					let endSummary = { sawDone: sawTerminal, sawError: false }
+					try { endSummary = parser.end() } catch (e) {}
+					if (res && res.statusCode >= 200 && res.statusCode < 300) {
+						if (!sawTerminal && !endSummary.sawDone && !endSummary.sawError && deltaBuffer) {
+							if (typeof onEvent === 'function') {
+								onEvent({
+									seq: maxSeq + 1,
+									phase: 'done',
+									degraded: false,
+									finishReason: 'interrupted',
+									evidence: [],
+									actions: [],
+									memoryCandidates: []
+								})
+							}
+							resolve(true)
+							return
+						}
+						resolve(sawTerminal || receivedChunk)
+						return
+					}
+					resolve(false)
+				}
+
+				try {
+					mpTask = requestApi({
+						url,
+						method: 'POST',
+						data: payload,
+						header,
+						timeout: 75000,
+						enableChunked: true,
+						responseType: 'arraybuffer',
+						success: (res) => { finishSuccess(res) },
+						fail: () => { resolve(false) }
+					})
+					if (mpTask && typeof mpTask.onChunkReceived === 'function') {
+						mpTask.onChunkReceived((res) => {
+							if (aborted) return
+							receivedChunk = true
+							try {
+								parser.feed(res && res.data)
+							} catch (e) {
+								sawTerminal = true
+								if (typeof onEvent === 'function') {
+									onEvent({ seq: maxSeq + 1, phase: 'error', code: 'PARSE_ERROR', message: '流式帧解析失败', retryable: true })
+								}
+							}
+						})
+					}
+				} catch (e) {
+					resolve(false)
+				}
+			})
+
+			if (ok || aborted) return
+			await runFallback()
+			return
+		}
+		// #endif
+
+		// #ifdef H5
+		if (typeof fetch === 'function' && typeof AbortController !== 'undefined') {
+			h5Controller = new AbortController()
+			try {
+				const resp = await fetch(url, {
+					method: 'POST',
+					headers: header,
+					body: JSON.stringify(payload),
+					signal: h5Controller.signal
+				})
+				if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
+					await runFallback()
+					return
+				}
+				const reader = resp.body.getReader()
+				let sawTerminal = false
+				let maxSeq = 0
+				let deltaBuffer = ''
+				const parser = createSseParser({
+					onEvent: (evt) => {
+						if (aborted) return
+						if (typeof evt.seq === 'number' && evt.seq > maxSeq) maxSeq = evt.seq
+						if (evt.phase === 'delta' && evt.text) deltaBuffer += evt.text
+						if (evt.phase === 'done' || evt.phase === 'error') sawTerminal = true
+						if (typeof onEvent === 'function') onEvent(evt)
+					}
+				})
+				while (!aborted) {
+					const { value, done } = await reader.read()
+					if (done) break
+					if (value && value.byteLength) parser.feed(value)
+				}
+				const summary = parser.end()
+				if (!aborted && !sawTerminal && !summary.sawDone && !summary.sawError) {
+					if (deltaBuffer) {
+						if (typeof onEvent === 'function') {
+							onEvent({
+								seq: maxSeq + 1,
+								phase: 'done',
+								degraded: false,
+								finishReason: 'interrupted',
+								evidence: [],
+								actions: [],
+								memoryCandidates: []
+							})
+						}
+					} else {
+						await runFallback()
+					}
+				}
+				return
+			} catch (e) {
+				if (aborted || (e && e.name === 'AbortError')) return
+				await runFallback()
+				return
+			}
+		}
+		// #endif
+
+		await runFallback()
+	})()
+
+	return { abort, promise }
+}
+
+/** 真实历史养护时间线（与记录页/AI依据共享） */
+export async function fetchCareHistoryService({ days = 14, limit = 30, source = 'REAL' } = {}) {
+	try {
+		const res = await v1Request(`/api/v1/care/history?days=${days}&limit=${limit}&source=${source}`, { timeoutMs: 6000 })
+		if (res && Array.isArray(res.events)) return res
+	} catch (e) {
+		// 后端历史接口未就绪或暂不可达时返回空态
+	}
+	return { accessState: 'FALLBACK', source, windowDays: days, observedDays: 0, events: [] }
+}
+
+export async function fetchAiConversations() {
+	try {
+		const res = await v1Request('/api/v1/ai/conversations', { timeoutMs: 6000 })
+		return Array.isArray(res?.conversations) ? res.conversations : []
+	} catch (e) {
+		return []
+	}
+}
+
+export async function createAiConversation() {
+	return v1Request('/api/v1/ai/conversations', { method: 'POST', data: {}, timeoutMs: 6000 })
+}
+
+export async function fetchAiMessages(conversationId) {
+	const res = await v1Request(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/messages`, { timeoutMs: 6000 })
+	return res || { conversation: null, messages: [] }
+}
+
+export async function deleteAiConversation(conversationId) {
+	return v1Request(`/api/v1/ai/conversations/${encodeURIComponent(conversationId)}`, { method: 'DELETE', data: {}, timeoutMs: 6000 })
+}
+
+export async function fetchAiMemories() {
+	try {
+		const res = await v1Request('/api/v1/ai/memories', { timeoutMs: 6000 })
+		return Array.isArray(res?.memories) ? res.memories : []
+	} catch (e) {
+		return []
+	}
+}
+
+export async function createAiMemory({ content, memoryKey }) {
+	return v1Request('/api/v1/ai/memories', {
+		method: 'POST',
+		data: { content, ...(memoryKey ? { memoryKey } : {}) },
+		timeoutMs: 6000
+	})
+}
+
+export async function updateAiMemory(id, patch) {
+	return v1Request(`/api/v1/ai/memories/${encodeURIComponent(id)}`, {
+		method: 'PATCH',
+		data: patch || {},
+		timeoutMs: 6000
+	})
+}
+
+export async function deleteAiMemory(id) {
+	return v1Request(`/api/v1/ai/memories/${encodeURIComponent(id)}`, {
+		method: 'DELETE',
+		data: {},
+		timeoutMs: 6000
+	})
+}
+
+export async function fetchAiPreferences() {
+	try {
+		return await v1Request('/api/v1/ai/preferences', { timeoutMs: 5000 })
+	} catch (e) {
+		return { historyEnabled: true, memoryEnabled: true, autoSuggestMemory: true }
+	}
+}
+
+export async function updateAiPreferences(patch) {
+	return v1Request('/api/v1/ai/preferences', {
+		method: 'PATCH',
+		data: patch || {},
+		timeoutMs: 5000
+	})
 }
 
 /**

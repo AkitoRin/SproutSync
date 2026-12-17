@@ -187,6 +187,50 @@ static void TestAutoLight(void)
     assert(!light_on);
 }
 
+static void TestLowLightThreshold(void)
+{
+    Reset(NULL, 0U);
+    SproutSyncCommand command = Command("too-low", "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"luxLowThreshold\":49}}");
+    (void)Step(&command);
+    Ack("too-low", "rejected", "REJECTED_INVALID_CONFIG", 0U);
+    assert(control.lux_low_threshold == SPROUTSYNC_DEFAULT_LUX_LOW_THRESHOLD);
+
+    input.lux_valid = 1;
+    input.lux = 100.0;
+    command = Command("low-light", "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"luxLowThreshold\":50}}");
+    (void)Step(&command);
+    Ack("low-light", "completed", "OK", 0U);
+    assert(control.lux_low_threshold == 50.0);
+    Advance(11000U);
+    assert(!control.auto_light_on && !light_on && writes == 0U);
+    input.lux = 50.0;
+    (void)Step(NULL);
+    Advance(13000U);
+    assert(!light_on);
+
+    input.lux = 49.0;
+    (void)Step(NULL);
+    Advance(14999U);
+    assert(!light_on);
+    Advance(15000U);
+    assert(control.auto_light_on && light_on);
+
+    /* Once on, the 600 lx hysteresis still applies even in a dim room. */
+    input.lux = 100.0;
+    Advance(26000U);
+    assert(light_on);
+    input.lux = 649.0;
+    (void)Step(NULL);
+    Advance(28000U);
+    assert(light_on);
+    input.lux = 650.0;
+    (void)Step(NULL);
+    Advance(29999U);
+    assert(light_on);
+    Advance(30000U);
+    assert(!control.auto_light_on && !light_on);
+}
+
 static void TestAutoWater(void)
 {
     Reset(NULL, UINT32_MAX - 10100U);
@@ -206,18 +250,18 @@ static void TestAutoWater(void)
     assert(!light_on && !pump_on);
     Advance(14600U);
     assert(pump_on);
-    Advance(16599U);
+    Advance(19599U);
     assert(pump_on);
-    Advance(16600U);
+    Advance(19600U);
     assert(!pump_on && !light_on && control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
-    Advance(16699U);
+    Advance(19699U);
     assert(!light_on);
-    Advance(16700U);
+    Advance(19700U);
     assert(light_on);
 
-    Advance(76000U);
+    Advance(79000U);
     DrySample(2U);
-    Advance(76600U);
+    Advance(79600U);
     assert(control.state.pump == SPROUTSYNC_PUMP_IDLE);
     Advance(80000U);
     assert(!pump_on && light_on);
@@ -226,7 +270,7 @@ static void TestAutoWater(void)
     assert(!pump_on && !light_on);
     Advance(82100U);
     assert(pump_on);
-    Advance(84100U);
+    Advance(87100U);
     assert(!pump_on && control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
 }
 
@@ -234,7 +278,7 @@ static void TestManualWater(void)
 {
     Reset(NULL, UINT32_MAX - 50U);
     Light("on", 1);
-    SproutSyncCommand water = Command("max", "{\"action\":\"WATER_ONCE\",\"durationMs\":8000}");
+    SproutSyncCommand water = Command("max", "{\"action\":\"WATER_ONCE\",\"durationMs\":60000}");
     (void)Step(&water);
     Ack("max", "accepted", "OK", 0U);
     assert(!pump_on && !light_on);
@@ -247,42 +291,84 @@ static void TestManualWater(void)
     SproutSyncCommand light = Command("busy", "{\"action\":\"SET_LIGHT\",\"lightOn\":true}");
     (void)Step(&light);
     Ack("busy", "rejected", "REJECTED_PUMP_BUSY", 0U);
-    SproutSyncCommand other = Command("busy-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":100}");
+    SproutSyncCommand other = Command("busy-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&other);
     Ack("busy-water", "rejected", "REJECTED_BUSY", 0U);
-    Advance(3099U);
+    Advance(60099U);
     assert(pump_on);
-    Advance(3100U);
-    Ack("max", "completed", "OK", 3000U);
+    Advance(60100U);
+    Ack("max", "completed", "OK", 60000U);
 
     light = Command("restore", "{\"action\":\"SET_LIGHT\",\"lightOn\":true}");
     (void)Step(&light);
     SproutSyncAck pending;
     assert(!SproutSyncControlPeekAck(&control, &pending));
-    Advance(3199U);
+    Advance(60199U);
     assert(!light_on);
-    Advance(3200U);
+    Advance(60200U);
     assert(light_on);
     Ack("restore", "completed", "OK", 0U);
 
-    other = Command("cooling", "{\"action\":\"WATER_ONCE\",\"durationMs\":100}");
+    other = Command("cooling", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&other);
     Ack("cooling", "rejected", "REJECTED_COOLDOWN", 0U);
-    Advance(63100U);
-    Light("off", 0);
-    Advance(63200U);
-    other = Command("subtick", "{\"action\":\"WATER_ONCE\",\"durationMs\":17}");
+    Advance(120099U);
+    other = Command("still-cooling", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&other);
-    Ack("subtick", "accepted", "OK", 0U);
-    assert(SproutSyncControlDelay(&control, Tick()) == 17U);
-    Advance(63217U);
-    Ack("subtick", "completed", "OK", 17U);
+    Ack("still-cooling", "rejected", "REJECTED_COOLDOWN", 0U);
+    Advance(120100U);
+    Light("off", 0);
+    other = Command("after-cooldown", "{\"action\":\"WATER_ONCE\",\"durationMs\":17000}");
+    (void)Step(&other);
+    Ack("after-cooldown", "accepted", "OK", 0U);
+    Advance(137199U);
+    assert(pump_on && SproutSyncControlDelay(&control, Tick()) == 1U);
+    Advance(137200U);
+    Ack("after-cooldown", "completed", "OK", 17000U);
+}
+
+static void TestWaterDuration(void)
+{
+    Reset(NULL, 0U);
+    SproutSyncCommand invalid = Command("over", "{\"action\":\"WATER_ONCE\",\"durationMs\":61000}");
+    (void)Step(&invalid);
+    Ack("over", "rejected", "REJECTED_INVALID_COMMAND", 0U);
+    SproutSyncCommand profile = Command("auto17",
+        "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"waterDurationSec\":17,\"acceptNewSessions\":true}}");
+    assert(Step(&profile));
+    Ack("auto17", "completed", "OK", 0U);
+    DrySample(1U);
+    Advance(2000U);
+    assert(pump_on);
+    profile = Command("auto60", "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"waterDurationSec\":60}}");
+    (void)Step(&profile);
+    Ack("auto60", "completed", "OK", 0U);
+    Advance(18999U);
+    assert(pump_on);
+    Advance(19000U);
+    assert(!pump_on);
+    Advance(79001U);
+    DrySample(2U);
+    Advance(81001U);
+    assert(pump_on);
+    Advance(140999U);
+    assert(pump_on);
+    Advance(141001U);
+    assert(!pump_on);
+
+    Reset(NULL, 0U);
+    DrySample(1U);
+    Advance(2000U);
+    assert(pump_on);
+    input.soil_valid = 0;
+    Advance(2020U);
+    assert(!pump_on && control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
 }
 
 static void TestTrip(const char *fault, const char *rejection)
 {
     Reset(NULL, 0U);
-    SproutSyncCommand water = Command("trip-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    SproutSyncCommand water = Command("trip-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     Ack("trip-water", "accepted", "OK", 0U);
     assert(pump_on);
@@ -309,7 +395,7 @@ static void TestTrip(const char *fault, const char *rejection)
         (void)Step(&light);
         Ack("rejected-on", "rejected", "REJECTED_STOP_LATCHED", 0U);
     }
-    water = Command("interlocked", "{\"action\":\"WATER_ONCE\",\"durationMs\":1000}");
+    water = Command("interlocked", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     Ack("interlocked", "rejected", rejection, 0U);
     if (next != NULL) {
@@ -327,7 +413,7 @@ static void TestPoseProtection(void)
     DrySample(1U);
     Advance(3000U);
     assert(!pump_on && !control.pump_pending && control.state.safety == SPROUTSYNC_SAFETY_INIT);
-    SproutSyncCommand water = Command("wait", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    SproutSyncCommand water = Command("wait", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     Ack("wait", "rejected", "REJECTED_POT_UNCONFIRMED", 0U);
     input.pot_upright = 1;
@@ -339,14 +425,26 @@ static void TestPoseProtection(void)
     assert(!pump_on && control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
 
     Reset(NULL, 0U);
+    water = Command("lost-pose", "{\"action\":\"WATER_ONCE\",\"durationMs\":60000}");
+    (void)Step(&water);
+    Ack("lost-pose", "accepted", "OK", 0U);
+    Advance(15200U);
+    input.pot_upright = 0;
+    Advance(15220U);
+    Ack("lost-pose", "failed", "ABORTED_POT_UNCONFIRMED", 15220U);
+    input.pot_upright = 1;
+    Advance(16000U);
+    assert(!pump_on && control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
+
+    Reset(NULL, 0U);
     Light("on-before-pump", 1);
-    water = Command("pending-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    water = Command("pending-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     Ack("pending-water", "accepted", "OK", 0U);
     assert(!pump_on && control.pump_pending);
     input.pot_upright = 0;
     Advance(20U);
-    Ack("pending-water", "failed", "ABORTED_SAFETY", 0U);
+    Ack("pending-water", "failed", "ABORTED_POT_UNCONFIRMED", 0U);
     assert(!pump_on && !control.pump_pending);
     Advance(200U);
     assert(!pump_on && light_on); /* A brief tilt does not trip the lamp. */
@@ -380,14 +478,14 @@ static void TestPoseProtection(void)
 static void TestCommandSafety(void)
 {
     Reset("GPIO_INIT_FAILED", 0U);
-    SproutSyncCommand command = Command("gpio-init", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    SproutSyncCommand command = Command("gpio-init", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&command);
     Ack("gpio-init", "rejected", "REJECTED_FAULT", 0U);
     assert(writes == 0U);
 
     Reset(NULL, 0U);
     fail_next_write = 1;
-    command = Command("gpio-write", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    command = Command("gpio-write", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&command);
     Ack("gpio-write", "accepted", "OK", 0U);
     Ack("gpio-write", "failed", "ABORTED_SAFETY", 0U);
@@ -399,7 +497,7 @@ static void TestCommandSafety(void)
     (void)Step(&command);
     Ack("retained-stop", "rejected", "REJECTED_RETAINED", 0U);
     assert(!control.manual_stop);
-    command = Command("stale", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    command = Command("stale", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     command.received_at_ms = command.issued_at_ms + command.ttl_ms;
     (void)Step(&command);
     Ack("stale", "rejected", "REJECTED_EXPIRED", 0U);
@@ -409,7 +507,7 @@ static void TestCommandSafety(void)
     assert(control.lux_low_threshold == SPROUTSYNC_DEFAULT_LUX_LOW_THRESHOLD);
 
     Light("before-expire", 1);
-    command = Command("wait-expiry", "{\"action\":\"WATER_ONCE\",\"durationMs\":3000}");
+    command = Command("wait-expiry", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     command.ttl_ms = 50U;
     (void)Step(&command);
     Ack("wait-expiry", "accepted", "OK", 0U);
@@ -418,16 +516,16 @@ static void TestCommandSafety(void)
     assert(!pump_on);
     Advance(160U);
 
-    command = Command("tuning", "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"luxLowThreshold\":2500,\"soilDryThresholdPct\":40,\"waterMaxSec\":1,\"waterCooldownSec\":120,\"autoLight\":true}}");
+    command = Command("tuning", "{\"action\":\"UPDATE_CONFIG\",\"config\":{\"luxLowThreshold\":2500,\"soilDryThresholdPct\":40,\"waterDurationSec\":17,\"waterCooldownSec\":120,\"autoLight\":true}}");
     (void)Step(&command);
     Ack("tuning", "completed", "OK", 0U);
     assert(control.lux_low_threshold == 2500.0 && control.soil_dry_pct == 40.0 &&
-        control.water_max_ms == 1000U && control.water_cooldown_ms == 120000U && !control.light_override);
+        control.auto_water_ms == 17000U && control.water_cooldown_ms == 120000U && !control.light_override);
     command = Command("config-max", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&command);
     Ack("config-max", "accepted", "OK", 0U);
-    Advance(1260U);
-    Ack("config-max", "completed", "OK", 1000U);
+    Advance(5260U);
+    Ack("config-max", "completed", "OK", 5000U);
     assert(control.state.pump == SPROUTSYNC_PUMP_COOLDOWN);
 }
 
@@ -449,7 +547,7 @@ static void TestReplayAndQueue(void)
     (void)Step(&first);
     Ack("old-id", "completed", "OK", 0U);
 
-    SproutSyncCommand water = Command("queue-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    SproutSyncCommand water = Command("queue-water", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     unsigned int queued = 0;
     for (; SproutSyncControlCanTakeCommand(&control, 0); ++queued) {
@@ -478,20 +576,20 @@ static void TestCoverPolicy(void)
     Reset(NULL, 0U);
     input.cover_fresh = 0;
     input.cover_state = SPROUTSYNC_COVER_UNKNOWN;
-    SproutSyncCommand water = Command("unknown-cover", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+    SproutSyncCommand water = Command("unknown-cover", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
     (void)Step(&water);
     if (SPROUTSYNC_REQUIRE_CLOSED_COVER) {
         Ack("unknown-cover", "rejected", "REJECTED_REQUIRE_COVER", 0U);
         assert(!pump_on);
         input.cover_state = SPROUTSYNC_COVER_CLOSED;
-        water = Command("stale-cover", "{\"action\":\"WATER_ONCE\",\"durationMs\":2000}");
+        water = Command("stale-cover", "{\"action\":\"WATER_ONCE\",\"durationMs\":5000}");
         (void)Step(&water);
         Ack("stale-cover", "rejected", "REJECTED_REQUIRE_COVER", 0U);
     } else {
         Ack("unknown-cover", "accepted", "OK", 0U);
         assert(pump_on);
-        Advance(2000U);
-        Ack("unknown-cover", "completed", "OK", 2000U);
+        Advance(5000U);
+        Ack("unknown-cover", "completed", "OK", 5000U);
     }
 }
 
@@ -515,8 +613,10 @@ int main(int argc, char **argv)
     TestCoverPolicy();
     TestPoseProtection();
     TestAutoLight();
+    TestLowLightThreshold();
     TestAutoWater();
     TestManualWater();
+    TestWaterDuration();
     TestTrip("POT_TIPPED", "REJECTED_POT_TIPPED");
     TestTrip("COVER_OPEN", "REJECTED_MAINT_OPEN");
     TestTrip("MANUAL_STOP", "REJECTED_STOP_LATCHED");

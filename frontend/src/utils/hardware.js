@@ -1,3 +1,4 @@
+import { waterProgress } from './water.js'
 import {
 	fetchCommandById,
 	formatCommandReason,
@@ -7,7 +8,7 @@ import {
 } from '../api/account.js'
 
 export const HARDWARE_ACTIONS = [
-	{ key: 'water', label: '定量浇水', labLabel: '点动试水 2s' },
+	{ key: 'water', label: '定量浇水', labLabel: '定时试水' },
 	{ key: 'lightOn', label: '开启补光', labLabel: '开补光灯' },
 	{ key: 'lightOff', label: '关闭补光', labLabel: '关补光灯' },
 	{ key: 'autoLight', label: '恢复自动补光' },
@@ -41,10 +42,15 @@ export function isCommandInProgress(command) {
 	return ['pending', 'accepted', 'running'].includes(command?.status)
 }
 
-export async function waitForCommandReceipt(command, shouldContinue) {
+export async function waitForCommandReceipt(command, shouldContinue, onProgress) {
 	let latest = command
-	for (let attempt = 0; attempt < 2 && latest.requestId && isCommandInProgress(latest); attempt++) {
-		await new Promise((resolve) => setTimeout(resolve, 1300))
+	const water = command.action === 'WATER_ONCE'
+	const duration = Math.min(60000, command.command?.data?.durationMs || 60000)
+	// Command TTL limits *starting*. Wait separately for the board's terminal ACK.
+	const until = Date.now() + (water ? duration + 13000 : 2600)
+	while (latest.requestId && isCommandInProgress(latest) && Date.now() < until && shouldContinue()) {
+		if (water && onProgress) onProgress(waterProgress(latest))
+		await new Promise((resolve) => setTimeout(resolve, water ? 1000 : 1300))
 		if (!shouldContinue()) break
 		try {
 			latest = await fetchCommandById(latest.requestId)
@@ -54,6 +60,20 @@ export async function waitForCommandReceipt(command, shouldContinue) {
 		}
 	}
 	return latest
+}
+
+export async function configSyncFeedback(result) {
+	if (!result || !Object.prototype.hasOwnProperty.call(result, 'deviceSyncRequestId')) return ''
+	if (!result.deviceSyncRequestId) return 'B 板尚未同步设置'
+	try {
+		const first = { requestId: result.deviceSyncRequestId, status: 'pending' }
+		const receipt = await waitForCommandReceipt(first, () => true)
+		if (receipt.status === 'completed') return 'B 板已确认设置'
+		if (!isCommandInProgress(receipt)) return formatCommandReceipt(receipt)
+	} catch {
+		// A saved server profile alone is not an acknowledgement from B.
+	}
+	return '尚未收到 B 板配置回执'
 }
 
 export function formatCommandStatus(status) {
@@ -68,7 +88,7 @@ export function formatCommandStatus(status) {
 }
 
 export function formatCommandReceipt(command) {
-	const duration = Number.isFinite(command.actualDurationMs)
+	const duration = command.action === 'WATER_ONCE' && !isCommandInProgress(command) && Number.isFinite(command.actualDurationMs)
 		? `实测 ${(command.actualDurationMs / 1000).toFixed(1)} 秒`
 		: ''
 	return [formatCommandStatus(command.status), formatCommandReason(command.reasonCode), duration]
@@ -94,7 +114,7 @@ export function formatSessionConfirmation(results = []) {
 export function formatCommandAction(record) {
 	const data = record.command?.data
 	switch (record.action) {
-		case 'WATER_ONCE': return '定量浇水'
+		case 'WATER_ONCE': return data?.durationMs ? '浇水 ' + data.durationMs / 1000 + ' 秒' : '定量浇水'
 		case 'SET_LIGHT': return data?.lightOn ? '开启补光' : '关闭补光'
 		case 'STOP_ALL': return '紧急停机'
 		case 'UPDATE_CONFIG':

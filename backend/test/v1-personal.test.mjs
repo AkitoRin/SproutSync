@@ -14,8 +14,8 @@ const PASSWORD = 'sample-password';
 const REAL_CODE = 'SS-CHAMBER-B01';
 const SIM_CODE = 'SS-DEMO-B01';
 const PNG_AVATAR = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aOoAAAAASUVORK5CYII=', 'base64');
-const DEFAULT_VALUES = {luxLowThreshold: 2000, soilDryThresholdPct: 30, waterMaxSec: 3, waterCooldownSec: 60};
-const ADJUSTED_VALUES = {luxLowThreshold: 2500, soilDryThresholdPct: 40, waterMaxSec: 1, waterCooldownSec: 180};
+const DEFAULT_VALUES = {luxLowThreshold: 2000, soilDryThresholdPct: 30, waterDurationSec: 5, waterCooldownSec: 60};
+const ADJUSTED_VALUES = {luxLowThreshold: 2500, soilDryThresholdPct: 40, waterDurationSec: 17, waterCooldownSec: 180};
 const noFetch = async () => assert.fail('unexpected upstream fetch');
 
 async function setup(t, {env = {}, fetchImpl = noFetch, timeoutSignal} = {}) {
@@ -416,8 +416,8 @@ test('plants are owner-scoped and care profiles enforce raw types, safe limits, 
   const initial = await request(app, 'GET', '/care-profile', {token});
   assert.deepEqual(initial, {
     values: DEFAULT_VALUES, defaults: DEFAULT_VALUES, revision: 1, applyMode: 'advisory_only', updatedAt: null,
-    limits: {luxLowThreshold: {min: 500, max: 5000, step: 250}, soilDryThresholdPct: {min: 15, max: 60, step: 5},
-      waterMaxSec: {min: 1, max: 3, step: 1}, waterCooldownSec: {min: 60, max: 600, step: 60}}
+    limits: {luxLowThreshold: {min: 50, max: 5000, step: 50}, soilDryThresholdPct: {min: 15, max: 60, step: 5},
+      waterDurationSec: {min: 5, max: 60, step: 1}, waterCooldownSec: {min: 60, max: 600, step: 60}}
   });
   assert.equal(storage.database.prepare('SELECT count(*) AS n FROM care_profiles').get().n, 0);
   const firstPlant = await request(app, 'PUT', '/plants/current', {token, payload: {plantName: '花花', species: '薄荷'}});
@@ -429,9 +429,10 @@ test('plants are owner-scoped and care profiles enforce raw types, safe limits, 
     token, status, payload: {values, expectedRevision}
   });
   for (const [field, value] of [
-    ['luxLowThreshold', 2100], ['luxLowThreshold', 5250], ['soilDryThresholdPct', 13], ['soilDryThresholdPct', 56],
-    ['waterMaxSec', 4], ['waterMaxSec', 1.5], ['waterCooldownSec', 59], ['waterCooldownSec', 601],
-    ['waterCooldownSec', '120'], ['waterMaxSec', true]
+    ['luxLowThreshold', 49], ['luxLowThreshold', 75], ['luxLowThreshold', 5250], ['luxLowThreshold', '50'],
+    ['soilDryThresholdPct', 13], ['soilDryThresholdPct', 56],
+    ['waterDurationSec', 4], ['waterDurationSec', 5.5], ['waterDurationSec', 61], ['waterDurationSec', '15'], ['waterCooldownSec', 59], ['waterCooldownSec', 601],
+    ['waterCooldownSec', '120'], ['waterDurationSec', true]
   ]) await save({...DEFAULT_VALUES, [field]: value}, 1, 400);
   await save(DEFAULT_VALUES, '1', 400);
   await save({luxLowThreshold: 2250}, 1, 400);
@@ -439,15 +440,15 @@ test('plants are owner-scoped and care profiles enforce raw types, safe limits, 
   const changed = await save(ADJUSTED_VALUES, 1);
   assert.deepEqual(changed, {...initial, values: ADJUSTED_VALUES, revision: 2, updatedAt: new Date(NOW).toISOString()});
   assert.deepEqual((await save(DEFAULT_VALUES, 1, 409)).current, changed);
-  assert.throws(() => storage.database.prepare('UPDATE care_profiles SET water_max_sec = 4 WHERE user_id = ?').run(user.id),
+  assert.throws(() => storage.database.prepare('UPDATE care_profiles SET water_duration_sec = 4 WHERE user_id = ?').run(user.id),
     /CHECK constraint failed/);
   assert.throws(() => storage.database.prepare('UPDATE care_profiles SET water_cooldown_sec = 61 WHERE user_id = ?').run(user.id),
     /CHECK constraint failed/);
   const reset = (payload, status = 200) => request(app, 'POST', '/care-profile/reset', {token, payload, status});
   await reset({field: 'revision', expectedRevision: 2}, 400);
   advance(5000);
-  const one = await reset({field: 'waterMaxSec', expectedRevision: 2});
-  assert.deepEqual(one.values, {...ADJUSTED_VALUES, waterMaxSec: 3});
+  const one = await reset({field: 'waterDurationSec', expectedRevision: 2});
+  assert.deepEqual(one.values, {...ADJUSTED_VALUES, waterDurationSec: 5});
   assert.equal(one.revision, 3);
   assert.deepEqual((await reset({expectedRevision: 2}, 409)).current, one);
   const all = await reset({expectedRevision: 3});
@@ -455,6 +456,21 @@ test('plants are owner-scoped and care profiles enforce raw types, safe limits, 
   assert.equal(all.revision, 4);
   assert.deepEqual((await request(app, 'GET', '/auth/me', {token})).careProfile, all);
   assert.deepEqual(await request(app, 'GET', '/care-profile', {token: other.token}), initial);
+});
+
+test('care profiles persist 50 lx steps and reset the light threshold to 2000 lx', async t => {
+  const {app} = await setup(t);
+  const {token} = await register(app, 'light-profile');
+  let expectedRevision = 1;
+  for (const luxLowThreshold of [50, 100, 150, 2100, 2250, 5000]) {
+    const values = {...DEFAULT_VALUES, luxLowThreshold};
+    const saved = await request(app, 'PUT', '/care-profile', {token, payload: {values, expectedRevision}});
+    assert.deepEqual(saved.values, values);
+    assert.deepEqual(await request(app, 'GET', '/care-profile', {token}), saved);
+    expectedRevision = saved.revision;
+  }
+  const reset = await request(app, 'POST', '/care-profile/reset', {token, payload: {field: 'luxLowThreshold', expectedRevision}});
+  assert.equal(reset.values.luxLowThreshold, 2000);
 });
 
 test('plant companionship advances at China midnight and preserves plantedAt on rename', async t => {

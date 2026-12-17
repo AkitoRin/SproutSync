@@ -34,6 +34,15 @@
       }
     },
     {
+      "path": "pages/events/events",
+      "style": {
+        "navigationBarTitleText": "近期养护事件",
+        "navigationBarBackgroundColor": "#F8F7F3",
+        "navigationBarTextStyle": "black",
+        "enablePullDownRefresh": false
+      }
+    },
+    {
       "path": "pages/debug/debug",
       "style": {
         "navigationBarTitleText": "设备状态与实验室",

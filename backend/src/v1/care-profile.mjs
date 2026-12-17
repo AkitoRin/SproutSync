@@ -1,12 +1,12 @@
 import {RequestError} from './request-error.mjs';
 
 export const DEFAULTS = Object.freeze({
-  luxLowThreshold: 2000, soilDryThresholdPct: 30, waterMaxSec: 3, waterCooldownSec: 60
+  luxLowThreshold: 2000, soilDryThresholdPct: 30, waterDurationSec: 5, waterCooldownSec: 60
 });
 export const LIMITS = Object.freeze({
-  luxLowThreshold: Object.freeze({min: 500, max: 5000, step: 250}),
+  luxLowThreshold: Object.freeze({min: 50, max: 5000, step: 50}),
   soilDryThresholdPct: Object.freeze({min: 15, max: 60, step: 5}),
-  waterMaxSec: Object.freeze({min: 1, max: 3, step: 1}),
+  waterDurationSec: Object.freeze({min: 5, max: 60, step: 1}),
   waterCooldownSec: Object.freeze({min: 60, max: 600, step: 60})
 });
 export const CARE_APPLY_MODE = 'advisory_only';

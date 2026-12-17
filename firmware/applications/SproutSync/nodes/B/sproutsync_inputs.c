@@ -251,6 +251,30 @@ static void PrintObservation(const char *topic, const SproutSyncInputMessage *me
     }
 }
 
+/* Compare C's sampling clock with B's MQTT arrival and queue delay, outside the control task. */
+static void LogPostureGap(const InputFrame *frame, const SproutSyncInputMessage *message)
+{
+    static uint32_t last_tick, last_generation;
+    static uint64_t last_uptime;
+    static char last_boot[SPROUTSYNC_INPUT_BOOT_MAX + 1U];
+    const uint32_t hz = osKernelGetTickFreq();
+    if (hz == 0U) return;
+    if (frame->generation == last_generation && strcmp(last_boot, message->boot_id) == 0 &&
+        message->uptime_ms >= last_uptime) {
+        uint64_t gap = (uint64_t)(uint32_t)(frame->received_tick - last_tick) * 1000U / hz;
+        uint64_t queued = (uint64_t)(uint32_t)(osKernelGetTickCount() - frame->received_tick) * 1000U / hz;
+        if (gap + queued >= SPROUTSYNC_POT_WINDOW_MS) {
+            printf("[SproutSync][POT] seq=%llu senderGapMs=%llu arrivalGapMs=%llu queueMs=%llu\r\n",
+                (unsigned long long)message->seq, (unsigned long long)(message->uptime_ms - last_uptime),
+                (unsigned long long)gap, (unsigned long long)queued);
+        }
+    }
+    last_generation = frame->generation;
+    last_tick = frame->received_tick;
+    last_uptime = message->uptime_ms;
+    (void)strcpy(last_boot, message->boot_id);
+}
+
 /** 解析前后都核对代次；断线或队列丢帧不能让旧缓冲重新标为 fresh。 */
 static void ProcessFrame(const InputFrame *frame)
 {
@@ -295,6 +319,8 @@ static void ProcessFrame(const InputFrame *frame)
 #endif
     snapshot = input_state.nodes[(unsigned int)message.source][SproutSyncInputSlotForKind(message.kind)];
     (void)osKernelRestoreLock(previous);
+    if (outcome == SPROUTSYNC_INPUT_ACCEPTED && message.kind == SPROUTSYNC_INPUT_C_STATE &&
+        message.source == SPROUTSYNC_INPUT_REAL && !frame->retained) LogPostureGap(frame, &message);
     /* 记录的是此代次提交时的快照，不把日志当作此刻在线或安全查询接口。 */
     PrintObservation(frame->topic, &message, outcome, &snapshot, frame->generation);
 }

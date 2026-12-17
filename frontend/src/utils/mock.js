@@ -54,9 +54,7 @@ export const MOOD_SERIES = [
 export const RAW_DATA = [
 	{ label: '环境光照', value: '3280 lx', quality: 'ok' },
 	{ label: '土壤湿度', value: '48 %', quality: 'ok' },
-	{ label: '舱盖状态', value: '已闭合', quality: 'ok' },
-	{ label: '空气温度', value: '—', quality: 'not_installed' },
-	{ label: '空气湿度', value: '—', quality: 'not_installed' }
+	{ label: '舱盖状态', value: '已闭合', quality: 'ok' }
 ]
 
 /** 基础 mock 快照 */

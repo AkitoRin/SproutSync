@@ -6,18 +6,17 @@
 			@click="toggle"
 		>
 			<view class="panel-title-wrap">
-				<ui-icon name="sliders" :size="28" color="#1f9d62" />
+				<ui-icon name="sliders" :size="28" color="#171918" />
 				<text class="panel-title">详细环境读数</text>
 			</view>
 			<view class="panel-right">
 				<text class="panel-tag" :class="{ 'panel-tag--real': isReal }">{{ sourceText }}</text>
 				<view class="panel-arrow" :class="{ open: expanded }">
-					<ui-icon name="chevron" :size="26" color="#647d70" />
+					<ui-icon name="chevron" :size="26" color="#767e79" />
 				</view>
 			</view>
 		</view>
 		<view v-if="expanded" class="panel-body">
-			<view class="panel-note">读数与传感状态如实展示，“待接入”表示尚未安装该探头，不代表数值为 0。</view>
 			<view v-for="row in raw" :key="row.label" class="panel-row">
 				<text class="row-label">{{ row.label }}</text>
 				<text class="row-value num-tabular">{{ row.value }}</text>
@@ -111,12 +110,6 @@ export default {
 	border-top: 1rpx solid var(--line);
 	padding-top: 18rpx;
 }
-.panel-note {
-	font-size: 21rpx;
-	color: var(--muted);
-	margin-bottom: 14rpx;
-	line-height: 1.5;
-}
 .panel-row {
 	display: flex;
 	align-items: center;
@@ -128,7 +121,7 @@ export default {
 .row-label { font-size: 25rpx; color: var(--ink-2); flex: 1; }
 .row-value { font-size: 26rpx; font-weight: 600; color: var(--ink); }
 .row-q { font-size: 19rpx; font-weight: 600; padding: 4rpx 14rpx; border-radius: 999rpx; flex-shrink: 0; }
-.q-ok { color: var(--jade-deep); background: var(--jade-soft); }
+.q-ok { color: #249b54; background: #e8f7ee; }
 .q-not_installed { color: var(--amber-deep); background: var(--amber-soft); }
-.q-stale, .q-offline, .q-invalid, .q-calibrating { color: var(--muted); background: rgba(122, 146, 132, 0.14); }
+.q-stale, .q-offline, .q-invalid, .q-calibrating { color: #757776; background: #efefef; }
 </style>

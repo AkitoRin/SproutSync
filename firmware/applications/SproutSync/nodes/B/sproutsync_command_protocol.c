@@ -41,9 +41,9 @@ static int OptionalBool(const cJSON *item, int *value)
 
 static int ReadConfig(const cJSON *object, SproutSyncConfigUpdate *config)
 {
-    static const char *const fields[] = {"luxLowThreshold", "soilDryThresholdPct", "waterMaxSec",
+    static const char *const fields[] = {"luxLowThreshold", "soilDryThresholdPct", "waterDurationSec",
         "waterCooldownSec", "clearStop", "autoLight", "acceptNewSessions"};
-    double max_seconds = 0.0;
+    uint64_t seconds = 0U;
     double cooldown_seconds = 0.0;
     double cooldown_ms;
 
@@ -51,15 +51,16 @@ static int ReadConfig(const cJSON *object, SproutSyncConfigUpdate *config)
         (object->child != NULL && !SproutSyncInputJsonOnlyFields(object, fields, sizeof(fields) / sizeof(fields[0])))) {
         return 0;
     }
-    if (!OptionalNumber(Field(object, "luxLowThreshold"), 500.0, 5000.0, &config->lux_low_threshold) ||
+    if (!OptionalNumber(Field(object, "luxLowThreshold"), 50.0, 5000.0, &config->lux_low_threshold) ||
         !OptionalNumber(Field(object, "soilDryThresholdPct"), 15.0, 60.0, &config->soil_dry_pct) ||
-        !OptionalNumber(Field(object, "waterMaxSec"), 1.0, 3.0, &max_seconds) ||
+        !OptionalPositiveInteger(Field(object, "waterDurationSec"), &seconds) ||
+        (seconds != 0U && (seconds < 5U || seconds > SPROUTSYNC_HARD_WATER_MAX_MS / 1000U)) ||
         !OptionalNumber(Field(object, "waterCooldownSec"), 60.0, 600.0, &cooldown_seconds) ||
         !OptionalBool(Field(object, "clearStop"), &config->clear_stop) ||
         !OptionalBool(Field(object, "autoLight"), &config->auto_light) ||
         !OptionalBool(Field(object, "acceptNewSessions"), &config->accept_new_sessions)) return 0;
 
-    config->water_max_ms = (uint32_t)(max_seconds * 1000.0);
+    config->auto_water_ms = (uint32_t)seconds * 1000U;
     cooldown_ms = cooldown_seconds * 1000.0;
     config->water_cooldown_ms = (uint32_t)cooldown_ms;
     if (config->water_cooldown_ms < cooldown_ms) ++config->water_cooldown_ms;
@@ -99,7 +100,9 @@ static SproutSyncCommandValidation ReadCommand(const cJSON *root, SproutSyncComm
         return SPROUTSYNC_COMMAND_INVALID;
     }
     command->issued_at_ms = (uint64_t)issued->valuedouble;
-    if (command->action == SPROUTSYNC_WATER_ONCE && (command->ttl_ms == 0U || command->duration_ms == 0U)) {
+    if (command->action == SPROUTSYNC_WATER_ONCE && (command->ttl_ms == 0U ||
+        command->duration_ms < 5000U || command->duration_ms > SPROUTSYNC_HARD_WATER_MAX_MS ||
+        command->duration_ms % 1000U != 0U)) {
         return SPROUTSYNC_COMMAND_INVALID;
     }
     if (command->action == SPROUTSYNC_SET_LIGHT && light == NULL) return SPROUTSYNC_COMMAND_INVALID;

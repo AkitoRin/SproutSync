@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {profileSnapshot} from './care-profile.mjs';
+import {LIMITS, profileSnapshot} from './care-profile.mjs';
 import {jsonBody, objectSchema} from './request-body.mjs';
 import {RequestError} from './request-error.mjs';
 
@@ -76,6 +76,7 @@ const bool = {type: 'boolean'};
 const integer = (minimum, maximum) => ({type: 'integer', minimum, maximum});
 
 export function registerCommandRoutes(scope, {hardwareRoute, commands, commandStore, personalStore}) {
+  const water = LIMITS.waterDurationSec;
   const optionalBody = {optional: true, strictProperties: true};
   const send = async (request, reply, data) => {
     const record = await commands.issue({
@@ -85,14 +86,12 @@ export function registerCommandRoutes(scope, {hardwareRoute, commands, commandSt
   };
 
   scope.post('/commands/water', {
-    ...hardwareRoute, ...jsonBody({durationMs: integer(500, 3000), origin: originField}, [], optionalBody)
+    ...hardwareRoute, ...jsonBody({durationMs: {...integer(water.min * 1000, water.max * 1000), multipleOf: 1000},
+      origin: originField}, [], optionalBody)
   }, (request, reply) => {
     const {values} = profileSnapshot(personalStore.getCareProfile(request.personalSession.user.id));
-    const maximum = Math.min(values.waterMaxSec * 1000, 3000);
-    const durationMs = request.body.durationMs ?? Math.min(2000, maximum);
-    if (durationMs > maximum) {
-      throw new RequestError(400, 'WATER_DURATION_EXCEEDS_PROFILE', '浇水时长超过当前守护规则上限', {maxDurationMs: maximum});
-    }
+    // One-off overrides never modify the automatic schedule.
+    const durationMs = request.body.durationMs ?? values.waterDurationSec * 1000;
     return send(request, reply, {action: 'WATER_ONCE', durationMs});
   });
 
